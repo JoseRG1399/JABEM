@@ -1,9 +1,34 @@
 import React from "react";
 import Head from "next/head";
 import Image from "next/image";
-import Link from "next/link";
 import { useRouter } from "next/router";
+import { Eye, EyeOff } from "lucide-react";
 import ThemeToggle from "../components/ThemeToggle";
+import apiFetch from "../lib/api";
+
+const campo = "mt-1 w-full rounded-xl border border-line bg-surface px-4 py-3 text-lg font-normal text-ink outline-none focus:border-brand focus:ring-4 focus:ring-brand/20";
+const boton = "w-full rounded-xl bg-brand px-4 py-4 text-lg font-bold text-white hover:bg-brand-hover focus:outline-none focus:ring-4 focus:ring-brand/30 disabled:opacity-60";
+
+// Fecha y hora del mostrador. Se calcula solo en el navegador para no desfasar el HTML exportado.
+function Reloj() {
+  const [ahora, setAhora] = React.useState<Date | null>(null);
+  React.useEffect(() => {
+    setAhora(new Date());
+    const t = setInterval(() => setAhora(new Date()), 1000);
+    return () => clearInterval(t);
+  }, []);
+  if (!ahora) return <div className="h-24" />;
+  return (
+    <div className="h-24">
+      <p className="text-6xl font-bold leading-none tabular-nums">
+        {ahora.toLocaleTimeString("es-MX", { hour: "2-digit", minute: "2-digit", hourCycle: "h23" })}
+      </p>
+      <p className="mt-2 text-lg first-letter:uppercase">
+        {ahora.toLocaleDateString("es-MX", { weekday: "long", day: "numeric", month: "long" })}
+      </p>
+    </div>
+  );
+}
 
 export default function HomePage() {
   const [showPassword, setShowPassword] = React.useState(false);
@@ -16,6 +41,15 @@ export default function HomePage() {
   const [pendiente, setPendiente] = React.useState<any>(null);
   const [nueva, setNueva] = React.useState("");
   const [confirmar, setConfirmar] = React.useState("");
+  const [mayusculas, setMayusculas] = React.useState(false);
+  const [tienda, setTienda] = React.useState<any>(null);
+
+  // Datos públicos de la tienda (disponibles sin sesión)
+  React.useEffect(() => {
+    apiFetch("/api/auth/store").then((r) => { if (r.ok) setTienda(r.data); }).catch(() => {});
+  }, []);
+
+  const revisarMayusculas = (e: React.KeyboardEvent) => setMayusculas(e.getModifierState("CapsLock"));
 
   function completarLogin(data: any) {
     if (data && data.debe_cambiar_password) {
@@ -33,7 +67,6 @@ export default function HomePage() {
     if (nueva !== confirmar) { setError("Las contraseñas no coinciden"); return; }
     setLoading(true);
     try {
-      const { default: apiFetch } = await import('../lib/api');
       const resp = await apiFetch('/api/auth/cambiar-password', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -67,8 +100,6 @@ export default function HomePage() {
         }
       } else {
         // Desarrollo con Next server: usar apiFetch wrapper
-        // import here to avoid bundlers altering the top-level for electron contexts
-        const { default: apiFetch } = await import('../lib/api');
         const resp = await apiFetch('/api/auth/login', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -87,6 +118,13 @@ export default function HomePage() {
     setLoading(false);
   }
 
+  const avisos = (
+    <>
+      {mayusculas && <p className="text-sm font-semibold text-yellow-700">Bloq Mayús está activado.</p>}
+      {error && <p role="alert" className="rounded-lg bg-red-50 px-3 py-2 text-sm font-semibold text-red-700">{error}</p>}
+    </>
+  );
+
   return (
     <React.Fragment>
       <Head>
@@ -94,120 +132,82 @@ export default function HomePage() {
         <meta name="viewport" content="width=device-width, initial-scale=1" />
       </Head>
 
-      {/* App background */}
-      <div className="relative min-h-screen w-full bg-app flex items-center justify-center p-4">
-        <ThemeToggle className="absolute right-4 top-4" />
-        {/* Card */}
-        <div className="w-full max-w-md bg-surface/90 rounded-2xl shadow-xl shadow-black/30 border border-brand/20 modal-enter">
-          {/* Header / Branding */}
-          <div className="px-8 pt-8 pb-4 text-center">
-            <div className="mx-auto mb-3">
-              <Image
-                src="/images/icono.png"
-                alt="JABEM logo"
-                width={100}
-                height={100}
-                className="mx-auto rounded-lg"
-                priority
-              />
-            </div>
-            <h1 className="text-2xl font-semibold tracking-tight text-ink">
-              Bienvenido
+      <div className="grid min-h-screen bg-app md:grid-cols-[minmax(0,1.1fr)_minmax(0,1fr)]">
+        {/* Letrero de la tienda */}
+        <section className="flex flex-col justify-between gap-6 bg-brand p-8 text-white lg:p-14">
+          <p className="text-lg font-semibold">Punto de venta</p>
+          <div>
+            <h1 className="break-words text-4xl font-bold leading-tight tracking-tight lg:text-6xl">
+              {tienda?.nombre_empresa || "JABEM"}
             </h1>
-            <p className="mt-1 text-sm text-muted">Inicia sesión para continuar</p>
+            {tienda?.direccion && <p className="mt-4 text-lg">{tienda.direccion}</p>}
+            {tienda?.telefono && <p className="text-lg">Tel. {tienda.telefono}</p>}
           </div>
+          <Reloj />
+        </section>
 
-          {/* Cambio obligatorio de contraseña (clave temporal) */}
-          {pendiente ? (
-          <form className="px-8 pb-8" onSubmit={handleCambio}>
-            <p className="text-sm text-ink">
-              Hola, <span className="font-semibold">{pendiente.nombre}</span>. Por seguridad debes elegir una contraseña nueva antes de continuar.
-            </p>
-            <p className="mt-1 text-xs text-muted">Mínimo 8 caracteres; no uses claves comunes ni tu nombre de usuario.</p>
-            <label className="mt-4 block text-sm font-medium text-ink" htmlFor="nueva">Contraseña nueva</label>
-            <input id="nueva" type="password" required minLength={8} autoComplete="new-password" value={nueva} onChange={e => setNueva(e.target.value)}
-              className="mt-1 w-full rounded-xl bg-surface2 text-ink border border-line focus:border-brand focus:ring-4 focus:ring-brand/20 outline-none px-4 py-3" />
-            <label className="mt-4 block text-sm font-medium text-ink" htmlFor="confirmar">Confirma la contraseña nueva</label>
-            <input id="confirmar" type="password" required minLength={8} autoComplete="new-password" value={confirmar} onChange={e => setConfirmar(e.target.value)}
-              className="mt-1 w-full rounded-xl bg-surface2 text-ink border border-line focus:border-brand focus:ring-4 focus:ring-brand/20 outline-none px-4 py-3" />
-            {error && <div className="mt-4 text-center text-red-600 text-sm font-medium">{error}</div>}
-            <button type="submit" disabled={loading}
-              className="mt-6 w-full inline-flex items-center justify-center gap-2 rounded-xl bg-brand hover:bg-brand-hover text-white font-semibold px-4 py-3 shadow-lg shadow-black/30 focus:outline-none focus:ring-4 focus:ring-brand/30">
-              {loading ? "Guardando..." : "Guardar y entrar"}
-            </button>
-          </form>
-          ) : (
-          <form className="px-8 pb-8" onSubmit={handleLogin}>
-            {/* User */}
-            <label className="block text-sm font-medium text-ink" htmlFor="usuario">
-              Usuario
-            </label>
-            <input
-              id="usuario"
-              name="usuario"
-              type="text"
-              placeholder="Pecas"
-              required
-              value={usuario}
-              onChange={e => setUsuario(e.target.value)}
-              className="mt-1 w-full rounded-xl bg-surface2 text-ink placeholder:text-muted/70 border border-line focus:border-brand focus:ring-4 focus:ring-brand/20 outline-none px-4 py-3"
-            />
+        {/* Acceso */}
+        <main className="relative flex flex-col items-center justify-center px-6 py-16">
+          <ThemeToggle className="absolute right-4 top-4" />
+          <div className="w-full max-w-sm">
+            <div className="mb-6 flex items-center gap-3">
+              <Image src="/images/icono.png" alt="JABEM" width={72} height={54} priority />
+              <h2 className="text-2xl font-bold text-ink">{pendiente ? "Cambia tu contraseña" : "Iniciar sesión"}</h2>
+            </div>
 
-            {/* Password */}
-            <div className="mt-4">
-              <label className="block text-sm font-medium text-ink" htmlFor="password">
-                Ingresa tu clave para continuar
-              </label>
-              <div className="mt-1 relative">
-                <input
-                  id="password"
-                  name="password"
-                  type={showPassword ? "text" : "password"}
-                  placeholder="••••••••"
-                  required
-                  value={password}
-                  onChange={e => setPassword(e.target.value)}
-                  className="w-full rounded-xl bg-surface2 text-ink placeholder:text-muted/70 border border-line focus:border-brand focus:ring-4 focus:ring-brand/20 outline-none px-4 py-3 pr-14"
-                />
-                <button
-                  type="button"
-                  aria-label={showPassword ? "Ocultar contraseña" : "Mostrar contraseña"}
-                  onClick={() => setShowPassword((v) => !v)}
-                  className="absolute inset-y-0 right-2 my-1 px-3 rounded-lg text-xs font-medium bg-surface2 text-muted hover:text-ink hover:bg-line border border-line"
-                >
-                  {showPassword ? "Ocultar" : "Mostrar"}
+            {/* Cambio obligatorio de contraseña (clave temporal) */}
+            {pendiente ? (
+              <form onSubmit={handleCambio} className="space-y-4">
+                <p className="text-sm text-ink">
+                  Hola, <span className="font-semibold">{pendiente.nombre}</span>. Por seguridad debes elegir una contraseña nueva antes de continuar.
+                </p>
+                <p className="text-sm text-muted">Mínimo 8 caracteres; no uses claves comunes ni tu nombre de usuario.</p>
+                <label className="block font-semibold text-ink">
+                  Contraseña nueva
+                  <input autoFocus type="password" required minLength={8} autoComplete="new-password" value={nueva}
+                    onChange={e => setNueva(e.target.value)} onKeyDown={revisarMayusculas} onKeyUp={revisarMayusculas} className={campo} />
+                </label>
+                <label className="block font-semibold text-ink">
+                  Confirma la contraseña nueva
+                  <input type="password" required minLength={8} autoComplete="new-password" value={confirmar}
+                    onChange={e => setConfirmar(e.target.value)} onKeyDown={revisarMayusculas} onKeyUp={revisarMayusculas} className={campo} />
+                </label>
+                {avisos}
+                <button type="submit" disabled={loading} className={boton}>
+                  {loading ? "Guardando..." : "Guardar y entrar"}
                 </button>
-              </div>
-            </div>
+              </form>
+            ) : (
+              <form onSubmit={handleLogin} className="space-y-4">
+                <label className="block font-semibold text-ink">
+                  Usuario
+                  <input name="usuario" type="text" required autoFocus autoComplete="username" autoCapitalize="none" spellCheck={false}
+                    value={usuario} onChange={e => setUsuario(e.target.value)} className={campo} />
+                </label>
 
-            {/* Error */}
-            {error && (
-              <div className="mt-4 text-center text-red-600 text-sm font-medium">{error}</div>
+                <div>
+                  <label className="block font-semibold text-ink" htmlFor="password">Contraseña</label>
+                  <div className="relative">
+                    <input id="password" name="password" type={showPassword ? "text" : "password"} required autoComplete="current-password"
+                      value={password} onChange={e => setPassword(e.target.value)} onKeyDown={revisarMayusculas} onKeyUp={revisarMayusculas}
+                      className={`${campo} pr-14`} />
+                    <button type="button" aria-label={showPassword ? "Ocultar contraseña" : "Mostrar contraseña"} onClick={() => setShowPassword((v) => !v)}
+                      className="absolute bottom-1 right-1 top-2 rounded-lg px-3 text-muted hover:bg-surface2 hover:text-ink">
+                      {showPassword ? <EyeOff className="h-5 w-5" /> : <Eye className="h-5 w-5" />}
+                    </button>
+                  </div>
+                </div>
+
+                {avisos}
+
+                <button type="submit" disabled={loading} className={boton}>
+                  {loading ? "Ingresando..." : "Entrar"}
+                </button>
+              </form>
             )}
-
-            {/* Submit */}
-            <button
-              type="submit"
-              disabled={loading}
-              className="mt-6 w-full inline-flex items-center justify-center gap-2 rounded-xl bg-brand hover:bg-brand-hover text-white font-semibold px-4 py-3 shadow-lg shadow-black/30 focus:outline-none focus:ring-4 focus:ring-brand/30"
-            >
-              {loading ? "Ingresando..." : "Iniciar sesión"}
-            </button>
-
-            {/* Divider */}
-            <div className="my-6 flex items-center gap-3">
-              <div className="h-px flex-1 bg-brand/20" />
-              <span className="text-xs uppercase tracking-widest text-muted">o</span>
-              <div className="h-px flex-1 bg-brand/20" />
-            </div>
-
-            {/* Footer */}
-            <p className="mt-6 text-xs text-center text-muted">
-              © {new Date().getFullYear()} JABEM. Todos los derechos reservados.
-            </p>
-          </form>
-          )}
-        </div>
+          </div>
+          <p className="absolute bottom-4 text-xs text-muted">© {new Date().getFullYear()} JABEM</p>
+        </main>
       </div>
     </React.Fragment>
   );

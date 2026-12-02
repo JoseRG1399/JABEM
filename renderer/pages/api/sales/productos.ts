@@ -1,5 +1,6 @@
 import { NextApiRequest, NextApiResponse } from "next";
 import { PrismaClient } from "@prisma/client";
+import { listarProductosVenta } from "../../../../shared/ventas-productos";
 
 const prisma = new PrismaClient();
 
@@ -12,29 +13,7 @@ export default async function handler(
   }
 
   try {
-    const productos = await prisma.productos.findMany({
-      where: {
-        stock_actual: {
-          gt: 0,
-        },
-      },
-      include: {
-        categoria: true,
-        presentaciones: {
-          where: {
-            activo: true,
-          },
-          orderBy: {
-            es_default: "desc",
-          },
-        },
-      },
-      orderBy: {
-        nombre: "asc",
-      },
-    });
-
-    return res.status(200).json(productos);
+    return res.status(200).json(await listarProductosVenta(prisma));
   } catch (error) {
     console.error("Error fetching products:", error);
     return res.status(500).json({ message: "Error al obtener productos" });

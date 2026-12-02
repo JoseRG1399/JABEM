@@ -10,6 +10,7 @@ import { aplicarMigracionesPendientes } from "./helpers/migrations";
 // Lógica de negocio compartida con la Next API de desarrollo (carpeta /shared, una sola fuente)
 import { crearVenta } from "../shared/ventas-crear";
 import { cancelarVenta } from "../shared/ventas-cancelar";
+import { listarProductosVenta } from "../shared/ventas-productos";
 import { ajustarStock } from "../shared/inventario";
 import { crearUsuario, actualizarUsuario, eliminarUsuario } from "../shared/usuarios";
 import { agruparVentas } from "../shared/reportes";
@@ -17,6 +18,9 @@ import { autenticar, cambiarPassword } from "../shared/auth";
 import { cajaAbrirTurno, cajaCerrarTurno, cajaHistorial, cajaRegistrarRetiro, cajaTurnoActual } from "../shared/caja";
 
 const isProd = process.env.NODE_ENV === "production";
+
+// Todas las ventanas (la principal y las de impresión) se abren maximizadas
+app.on("browser-window-created", (_event, ventana) => ventana.maximize());
 
 // ===== SESIONES (autorización en el proceso main) =====
 // La sesión vive aquí, ligada a la ventana (webContents.id) que hizo login. El renderer solo guarda
@@ -489,20 +493,7 @@ ipcMain.handle(
       // SALES - productos (lista para ventas) -------------------------------
       if (reqPath === "/api/sales/productos" && method === "GET") {
         try {
-          const productos = await prisma.productos.findMany({
-            where: {
-              stock_actual: { gt: 0 },
-            },
-            include: {
-              categoria: true,
-              presentaciones: {
-                where: { activo: true },
-                orderBy: { es_default: 'desc' },
-              },
-            },
-            orderBy: { nombre: 'asc' },
-          });
-          return ok(productos);
+          return ok(await listarProductosVenta(prisma));
         } catch (err) {
           // Enhanced diagnostics: log DB path, basic connectivity probe and full stack
           try { console.error('Error fetching sales productos:', err); } catch (e) { /* ignore */ }
