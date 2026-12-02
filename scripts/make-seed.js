@@ -17,6 +17,12 @@ function run(cmd, env = {}) {
     const schemaPath = path.join(projectRoot, 'main', 'db', 'schema.prisma');
     const seedDbPath = path.join(projectRoot, 'main', 'db', 'jabem.dev.db');
 
+    // `--if-missing`: en desarrollo solo se genera la semilla si todavía no existe
+    if (process.argv.includes('--if-missing') && fs.existsSync(seedDbPath)) {
+      console.log('Seed DB ya existe, se conserva:', seedDbPath);
+      return;
+    }
+
     // Limpia DB previa
     if (fs.existsSync(seedDbPath)) {
       fs.unlinkSync(seedDbPath);

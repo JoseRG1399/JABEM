@@ -12,6 +12,40 @@ export default function HomePage() {
   const [error, setError] = React.useState<string | null>(null);
   const [usuario, setUsuario] = React.useState("");
   const [password, setPassword] = React.useState("");
+  // Usuario que entró con una clave temporal y debe elegir una nueva antes de continuar
+  const [pendiente, setPendiente] = React.useState<any>(null);
+  const [nueva, setNueva] = React.useState("");
+  const [confirmar, setConfirmar] = React.useState("");
+
+  function completarLogin(data: any) {
+    if (data && data.debe_cambiar_password) {
+      setPendiente(data);
+      setError(null);
+      return;
+    }
+    window.localStorage.setItem("jabemUser", JSON.stringify(data));
+    router.push("/menuPrincipal");
+  }
+
+  async function handleCambio(e: React.FormEvent) {
+    e.preventDefault();
+    setError(null);
+    if (nueva !== confirmar) { setError("Las contraseñas no coinciden"); return; }
+    setLoading(true);
+    try {
+      const { default: apiFetch } = await import('../lib/api');
+      const resp = await apiFetch('/api/auth/cambiar-password', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ usuario: pendiente.usuario, actual: password, nueva }),
+      });
+      if (!resp.ok) setError(resp.error || "No se pudo cambiar la contraseña");
+      else completarLogin({ ...pendiente, debe_cambiar_password: false });
+    } catch (err) {
+      setError("Error de red o servidor");
+    }
+    setLoading(false);
+  }
 
   async function handleLogin(e: React.FormEvent) {
     e.preventDefault();
@@ -29,8 +63,7 @@ export default function HomePage() {
           setError(resp?.error || "Error de autenticación");
         } else {
           setError(null);
-          window.localStorage.setItem("jabemUser", JSON.stringify(resp.data));
-          router.push("/menuPrincipal");
+          completarLogin(resp.data);
         }
       } else {
         // Desarrollo con Next server: usar apiFetch wrapper
@@ -45,8 +78,7 @@ export default function HomePage() {
           setError(resp.error || 'Error de autenticación');
         } else {
           setError(null);
-          window.localStorage.setItem('jabemUser', JSON.stringify(resp.data));
-          router.push('/menuPrincipal');
+          completarLogin(resp.data);
         }
       }
     } catch (err) {
@@ -85,7 +117,26 @@ export default function HomePage() {
             <p className="mt-1 text-sm text-muted">Inicia sesión para continuar</p>
           </div>
 
-          {/* Form */}
+          {/* Cambio obligatorio de contraseña (clave temporal) */}
+          {pendiente ? (
+          <form className="px-8 pb-8" onSubmit={handleCambio}>
+            <p className="text-sm text-ink">
+              Hola, <span className="font-semibold">{pendiente.nombre}</span>. Por seguridad debes elegir una contraseña nueva antes de continuar.
+            </p>
+            <p className="mt-1 text-xs text-muted">Mínimo 8 caracteres; no uses claves comunes ni tu nombre de usuario.</p>
+            <label className="mt-4 block text-sm font-medium text-ink" htmlFor="nueva">Contraseña nueva</label>
+            <input id="nueva" type="password" required minLength={8} autoComplete="new-password" value={nueva} onChange={e => setNueva(e.target.value)}
+              className="mt-1 w-full rounded-xl bg-surface2 text-ink border border-line focus:border-brand focus:ring-4 focus:ring-brand/20 outline-none px-4 py-3" />
+            <label className="mt-4 block text-sm font-medium text-ink" htmlFor="confirmar">Confirma la contraseña nueva</label>
+            <input id="confirmar" type="password" required minLength={8} autoComplete="new-password" value={confirmar} onChange={e => setConfirmar(e.target.value)}
+              className="mt-1 w-full rounded-xl bg-surface2 text-ink border border-line focus:border-brand focus:ring-4 focus:ring-brand/20 outline-none px-4 py-3" />
+            {error && <div className="mt-4 text-center text-red-600 text-sm font-medium">{error}</div>}
+            <button type="submit" disabled={loading}
+              className="mt-6 w-full inline-flex items-center justify-center gap-2 rounded-xl bg-brand hover:bg-brand-hover text-white font-semibold px-4 py-3 shadow-lg shadow-black/30 focus:outline-none focus:ring-4 focus:ring-brand/30">
+              {loading ? "Guardando..." : "Guardar y entrar"}
+            </button>
+          </form>
+          ) : (
           <form className="px-8 pb-8" onSubmit={handleLogin}>
             {/* User */}
             <label className="block text-sm font-medium text-ink" htmlFor="usuario">
@@ -155,6 +206,7 @@ export default function HomePage() {
               © {new Date().getFullYear()} JABEM. Todos los derechos reservados.
             </p>
           </form>
+          )}
         </div>
       </div>
     </React.Fragment>

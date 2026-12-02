@@ -1,5 +1,5 @@
 import { PrismaClient } from '@prisma/client';
-import { agruparVentas } from '../../../lib/reportes';
+import { agruparVentas } from '../../../../shared/reportes';
 
 const prisma = new PrismaClient();
 

@@ -1,4 +1,4 @@
-// Cancelación total de una venta (la misma lógica existe en main/background.ts para el build empaquetado).
+// Cancelación total de una venta. Fuente ÚNICA: la usan main/background.ts y la Next API de desarrollo.
 //
 // - La venta NO se borra: queda con estado "cancelada", fecha, usuario y motivo.
 // - Se repone el stock de cada producto y se registra un movimiento de entrada por cada línea.

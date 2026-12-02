@@ -7,8 +7,52 @@ import { createWindow } from "./helpers";
 import type { PrismaClient as PrismaClientType } from "@prisma/client";
 import bcrypt from "bcryptjs";
 import { aplicarMigracionesPendientes } from "./helpers/migrations";
+// Lógica de negocio compartida con la Next API de desarrollo (carpeta /shared, una sola fuente)
+import { crearVenta } from "../shared/ventas-crear";
+import { cancelarVenta } from "../shared/ventas-cancelar";
+import { ajustarStock } from "../shared/inventario";
+import { crearUsuario, actualizarUsuario, eliminarUsuario } from "../shared/usuarios";
+import { agruparVentas } from "../shared/reportes";
+import { autenticar, cambiarPassword } from "../shared/auth";
+import { cajaAbrirTurno, cajaCerrarTurno, cajaHistorial, cajaRegistrarRetiro, cajaTurnoActual } from "../shared/caja";
 
 const isProd = process.env.NODE_ENV === "production";
+
+// ===== SESIONES (autorización en el proceso main) =====
+// La sesión vive aquí, ligada a la ventana (webContents.id) que hizo login. El renderer solo guarda
+// datos de presentación en localStorage: el rol y el usuario que cuentan son los de esta tabla,
+// que además se revalidan contra la DB en cada llamada (usuario desactivado o con rol cambiado).
+// debeCambiar: el usuario aún usa una clave temporal; mientras sea true solo puede cambiarla.
+type SesionUsuario = { id: number; debeCambiar: boolean };
+const sesiones = new Map<number, SesionUsuario>();
+
+// Rutas accesibles sin sesión (la pantalla de login muestra los datos de la tienda)
+const RUTAS_PUBLICAS = new Set(["/api/auth/store"]);
+
+// Rutas permitidas a cualquier usuario autenticado (vendedor o admin). Las reglas más finas
+// (p. ej. cancelar ventas ajenas, historial de cortes) las aplica cada handler con el usuario de la sesión.
+const RUTAS_AUTENTICADOS: Array<[string, string]> = [
+  ["GET", "/api/config/configuracion"],
+  ["GET", "/api/productregister/categorias-listar"],
+  ["GET", "/api/sales/productos"],
+  ["POST", "/api/auth/cambiar-password"],
+  ["POST", "/api/sales"],
+  ["GET", "/api/sales/historial"],
+  ["POST", "/api/sales/cancelar"],
+  ["GET", "/api/caja/turno"],
+  ["POST", "/api/caja/abrir"],
+  ["POST", "/api/caja/retiro"],
+  ["POST", "/api/caja/cerrar"],
+  ["GET", "/api/caja/historial"],
+];
+
+// Devuelve un mensaje de error si el usuario no puede usar la ruta; null si puede.
+// Todo lo que no esté en las listas anteriores es solo para administradores (denegar por defecto).
+function autorizarRuta(rol: string, method: string, pathSinQuery: string): string | null {
+  if (rol === "admin") return null;
+  const permitida = RUTAS_AUTENTICADOS.some(([m, p]) => m === method && p === pathSinQuery);
+  return permitida ? null : "No tienes permisos para realizar esta acción";
+}
 
 // Forward main-process console output to renderer windows for easier debugging
 // The renderer can subscribe via: window.ipc.on('main-log', (payload) => console.log('main-log', payload))
@@ -76,10 +120,15 @@ if (isProd) {
 ipcMain.handle(
   "api:call",
   async (
-    _event,
+    event,
     req: { path: string; method: string; body?: any; headers?: Record<string, string> }
   ) => {
     try {
+      // Solo la propia app (app://) puede invocar el router de API
+      const origen = (event as any).senderFrame?.url || "";
+      if (!origen.startsWith("app://")) {
+        return { ok: false, error: "Origen no autorizado" };
+      }
       // Wait for DB bootstrap (migrations + seeder) to complete in startup
       try {
         if (typeof (global as any).__dbReadyPromise === 'object' && (global as any).__dbReadyPromise) {
@@ -95,10 +144,42 @@ ipcMain.handle(
         console.error('getPrisma() failed inside api:call handler:', e);
         return { ok: false, error: 'DB not initialized: ' + ((e && (e as any).message) || String(e)) };
       }
-      const rawPath = (req.path || "").toString();
+      let rawPath = (req.path || "").toString();
       const reqPath = rawPath.toLowerCase();
       const method = (req.method || "GET").toUpperCase();
-      const body = req.body || {};
+      let body = req.body || {};
+
+      // --- Autenticación y autorización ---
+      const pathSinQuery = reqPath.split("?")[0].replace(/\/+$/, "");
+      let sesion: SesionUsuario | undefined;
+      if (!RUTAS_PUBLICAS.has(pathSinQuery)) {
+        sesion = sesiones.get(event.sender.id);
+        if (!sesion) return { ok: false, code: "NO_AUTH", error: "Sesión no iniciada o expirada. Inicia sesión de nuevo." };
+        // Revalida contra la DB: si el usuario fue desactivado o cambió de rol, aplica de inmediato
+        const actual = await prisma.usuarios.findUnique({ where: { id: sesion.id }, select: { id: true, rol: true, activo: true } });
+        if (!actual || !actual.activo) {
+          sesiones.delete(event.sender.id);
+          return { ok: false, code: "NO_AUTH", error: "Tu usuario ya no está activo. Inicia sesión de nuevo." };
+        }
+        // Con clave temporal solo se puede cambiar la contraseña
+        if (sesion.debeCambiar && pathSinQuery !== "/api/auth/cambiar-password") {
+          return { ok: false, code: "MUST_CHANGE_PASSWORD", error: "Debes cambiar tu contraseña antes de continuar." };
+        }
+        const denegado = autorizarRuta(actual.rol, method, pathSinQuery);
+        if (denegado) return { ok: false, code: "FORBIDDEN", error: denegado };
+        // La identidad sale de la sesión, nunca de lo que mande el renderer
+        if (body && typeof body === "object" && !Array.isArray(body)) {
+          body = { ...body, usuario_id: actual.id };
+        }
+        // Rutas que leen usuario_id desde la query (historial de cortes)
+        if (rawPath.includes("?")) {
+          const u = new URL(`http://x${rawPath}`);
+          if (u.searchParams.has("usuario_id")) {
+            u.searchParams.set("usuario_id", String(actual.id));
+            rawPath = u.pathname + u.search;
+          }
+        }
+      }
 
       // Helper: serialize Prisma results to plain JSON so they can be sent via IPC
       const serialize = (v: any) => {
@@ -136,6 +217,13 @@ ipcMain.handle(
         /* ignore logging errors */
       }
 
+      // AUTH - cambio de contraseña del propio usuario (la identidad sale de la sesión) ---
+      if (reqPath === "/api/auth/cambiar-password" && method === "POST" && sesion) {
+        const r = await cambiarPassword(prisma, (pw, h) => bcrypt.compare(pw, h), (pw) => bcrypt.hash(pw, 10), { ...body, id: sesion.id });
+        if (r.ok) sesion.debeCambiar = false;
+        return r.ok ? ok(r.data) : { ok: false, error: r.error };
+      }
+
       // USUARIOS -------------------------------------------------------------
       if (reqPath === "/api/usuarios/listar" && method === "GET") {
         const usuarios = await prisma.usuarios.findMany({
@@ -165,53 +253,18 @@ ipcMain.handle(
       }
 
       if (reqPath === "/api/usuarios/crear" && method === "POST") {
-        const { nombre, usuario, password, rol } = body;
-        if (!nombre || !usuario || !password || !rol) {
-          return { ok: false, error: "Faltan campos requeridos" };
-        }
-        if (rol !== "admin" && rol !== "vendedor") return { ok: false, error: "Rol inválido" };
-        try {
-          const password_hash = await bcrypt.hash(String(password), 10);
-          const nuevo = await prisma.usuarios.create({
-            data: { nombre: String(nombre).trim(), usuario: String(usuario).trim(), password_hash, rol, activo: true },
-          });
-          return { ok: true, data: { id: nuevo.id } };
-        } catch (e: any) {
-          if (e && e.code === "P2002") return { ok: false, error: "El nombre de usuario ya existe" };
-          throw e;
-        }
+        const r = await crearUsuario(prisma, (pw) => bcrypt.hash(pw, 10), body);
+        return r.ok ? ok(r.data) : { ok: false, error: r.error };
       }
 
       if (reqPath === "/api/usuarios/actualizar" && method === "PUT") {
-        const { id, nombre, usuario, rol, activo } = body;
-        if (!id || !nombre || !usuario || !rol) return { ok: false, error: "Faltan campos requeridos" };
-        try {
-          await prisma.usuarios.update({
-            where: { id: Number(id) },
-            data: { nombre, usuario, rol, ...(activo !== undefined ? { activo: Boolean(activo) } : {}) },
-          });
-          return { ok: true, data: { id } };
-        } catch (e: any) {
-          if (e && e.code === "P2002") return { ok: false, error: "El nombre de usuario ya existe" };
-          throw e;
-        }
+        const r = await actualizarUsuario(prisma, body);
+        return r.ok ? ok(r.data) : { ok: false, error: r.error };
       }
 
       if (reqPath === "/api/usuarios/eliminar" && method === "DELETE") {
-        const { id } = body;
-        if (!id) return { ok: false, error: "ID requerido" };
-        const objetivo = await prisma.usuarios.findUnique({ where: { id: Number(id) } });
-        if (!objetivo) return { ok: false, error: "Usuario no encontrado" };
-        if (objetivo.rol === "admin") {
-          const admins = await prisma.usuarios.count({ where: { rol: "admin", id: { not: Number(id) } } });
-          if (admins === 0) return { ok: false, error: "No se puede eliminar al único administrador" };
-        }
-        const ventasUsuario = await prisma.ventas.count({ where: { usuario_id: Number(id) } });
-        if (ventasUsuario > 0) {
-          return { ok: false, error: "El usuario tiene ventas registradas y no puede eliminarse. Desactívelo en su lugar." };
-        }
-        await prisma.usuarios.delete({ where: { id: Number(id) } });
-        return { ok: true, data: { id } };
+        const r = await eliminarUsuario(prisma, body);
+        return r.ok ? ok(r.data) : { ok: false, error: r.error };
       }
 
       // PRODUCT REGISTER ----------------------------------------------------
@@ -422,41 +475,11 @@ ipcMain.handle(
         }
       }
 
-      // INVENTARIO - ajustar stock ---------------------------------------
+      // INVENTARIO - ajustar stock (lógica compartida: shared/inventario.ts) -------
       if (reqPath === "/api/inventario/ajustar-stock" && method === "POST") {
         try {
-          const { producto_id, presentacion_id, cantidad, tipo, razon } = body || {};
-          if (!producto_id || !cantidad || !tipo) return { ok: false, error: 'Faltan campos requeridos' };
-
-          if (!['entrada', 'salida', 'ajuste'].includes(tipo)) return { ok: false, error: 'Tipo de movimiento inválido' };
-
-          const qty = Number(cantidad);
-          if (!Number.isFinite(qty) || qty <= 0) return { ok: false, error: 'Cantidad inválida' };
-
-          const producto = await prisma.productos.findUnique({ where: { id: Number(producto_id) } });
-          if (!producto) return { ok: false, error: 'Producto no encontrado' };
-
-          let nuevoStock = Number(producto.stock_actual || 0);
-          if (tipo === 'entrada') nuevoStock += qty;
-          else if (tipo === 'salida') nuevoStock -= qty;
-          else if (tipo === 'ajuste') nuevoStock = qty;
-          if (nuevoStock < 0) return { ok: false, error: 'El stock no puede quedar negativo' };
-
-          const stockValue = PrismaLib && PrismaLib.Decimal ? new PrismaLib.Decimal(nuevoStock) : Number(nuevoStock);
-          await prisma.productos.update({ where: { id: Number(producto_id) }, data: { stock_actual: stockValue } });
-
-          const movimiento = await prisma.inventario_movimientos.create({
-            data: {
-              producto_id: Number(producto_id),
-              presentacion_id: presentacion_id ? Number(presentacion_id) : null,
-              tipo_movimiento: tipo,
-              cantidad_base: qty,
-              comentario: razon || '',
-              fecha: new Date()
-            }
-          });
-
-          return ok({ message: 'Stock actualizado', movimiento });
+          const r = await ajustarStock(prisma, body);
+          return r.ok ? ok(r.data) : { ok: false, error: r.error };
         } catch (err) {
           console.error('Error ajustar stock IPC:', err);
           return { ok: false, error: 'Error al ajustar stock' };
@@ -500,166 +523,11 @@ ipcMain.handle(
         }
       }
 
-      // SALES - crear venta ----------------------------------------------
+      // SALES - crear venta (lógica compartida: shared/ventas-crear.ts) ---------
       if (reqPath === "/api/sales" && method === "POST") {
         try {
-          const { usuario_id, metodo_pago, items, descuento_porcentaje } = body || {};
-          if (!usuario_id || !metodo_pago || !items || !Array.isArray(items) || items.length === 0) {
-            return { ok: false, error: 'Datos incompletos' };
-          }
-
-          for (const it of items) {
-            const c = Number(it && it.cantidad);
-            if (!it || !Number.isFinite(c) || c <= 0 || !Number(it.presentacion_id)) {
-              return { ok: false, error: 'Cantidad o presentación inválida en el carrito' };
-            }
-          }
-          const descPct = Number(descuento_porcentaje || 0);
-          if (!Number.isFinite(descPct) || descPct < 0 || descPct > 100) {
-            return { ok: false, error: 'El descuento debe estar entre 0 y 100' };
-          }
-
-          // 1) Cargar todas las presentaciones involucradas en una sola consulta
-          const presentacionIds = Array.from(new Set(items.map((it: any) => Number(it.presentacion_id))));
-          const presentaciones = await prisma.presentaciones_producto.findMany({ where: { id: { in: presentacionIds } }, include: { producto: true } });
-          const presMap: Record<number, any> = {};
-          presentaciones.forEach((p: any) => (presMap[p.id] = p));
-
-          // Verificar que todas las presentaciones existan
-          for (const pid of presentacionIds) {
-            if (!presMap[pid]) return { ok: false, error: `Presentación ${pid} no encontrada` };
-            if (presMap[pid].activo === false) return { ok: false, error: `La presentación "${presMap[pid].nombre}" está desactivada` };
-          }
-
-          // Cantidades: solo la presentación por peso (kg con equivalencia 1, p. ej. "Kg suelto") admite
-          // fracciones (hasta 3 decimales = gramos). Todas las demás se venden por unidades completas.
-          for (const it of items) {
-            const pr = presMap[Number(it.presentacion_id)];
-            const c = Number(it.cantidad);
-            const esPeso = pr.unidad === 'kg' && Number(pr.factor_a_base) === 1;
-            if (esPeso) {
-              if (c < 0.001) return { ok: false, error: `"${pr.nombre}": el peso mínimo es 0.001 kg (1 gramo)` };
-              if (Math.abs(c * 1000 - Math.round(c * 1000)) > 1e-6) return { ok: false, error: `"${pr.nombre}": el peso admite hasta 3 decimales (gramos)` };
-            } else if (!Number.isInteger(c)) {
-              return { ok: false, error: `"${pr.nombre}" se vende por unidades completas: la cantidad debe ser un número entero` };
-            }
-          }
-
-          // 2) Calcular demanda agregada por producto en unidades base
-          const demandaPorProducto: Record<number, number> = {};
-          let subtotal = 0;
-          const detalleData: any[] = [];
-
-          for (const item of items) {
-            const pid = Number(item.presentacion_id);
-            const pres = presMap[pid];
-            const cantidadPresentacion = Number(item.cantidad) || 0;
-            const factorBase = Number(pres.factor_a_base) || 1;
-            const cantidadBase = factorBase * cantidadPresentacion;
-
-            // acumular demanda por producto
-            demandaPorProducto[pres.producto_id] = (demandaPorProducto[pres.producto_id] || 0) + cantidadBase;
-
-            const itemSubtotal = redondearCentavos(Number(pres.precio_unitario) * cantidadPresentacion);
-            subtotal += itemSubtotal;
-
-            detalleData.push({
-              producto_id: pres.producto_id,
-              presentacion_id: pid,
-              cantidad_presentacion: cantidadPresentacion,
-              precio_unitario: Number(pres.precio_unitario),
-              // store precio_compra at time of sale so historical reports remain accurate
-              precio_compra: Number((pres.producto && (pres.producto.precio_compra ?? pres.producto.precioCompra)) || 0),
-              subtotal: itemSubtotal,
-            });
-          }
-
-          // 3) Consultar stocks actuales de los productos afectados
-          const productIds = Object.keys(demandaPorProducto).map((s) => Number(s));
-          const productos = await prisma.productos.findMany({ where: { id: { in: productIds } } });
-          const prodMap: Record<number, any> = {};
-          productos.forEach((p: any) => (prodMap[p.id] = p));
-
-          // 4) Detectar insuficiencias
-          const insuficientes: Array<{ producto_id: number; nombre: string; disponible: number; requerido: number }> = [];
-          for (const prodId of productIds) {
-            const disponible = Number(prodMap[prodId]?.stock_actual || 0);
-            const requerido = Number(demandaPorProducto[prodId] || 0);
-            if (requerido > disponible) {
-              insuficientes.push({ producto_id: prodId, nombre: prodMap[prodId]?.nombre || 'Producto', disponible, requerido });
-            }
-          }
-
-          if (insuficientes.length > 0) {
-            return { ok: false, error: 'Stock insuficiente', details: insuficientes };
-          }
-
-          // 5) Todo ok: crear venta + detalle y actualizar stock + movimientos dentro de una transacción
-          const descuentoPorcentajeVal = descPct;
-          // Todo a centavos: línea, subtotal, descuento y total (así lo cobrado coincide con lo mostrado)
-          subtotal = redondearCentavos(subtotal);
-          const descuentoMonto = redondearCentavos((subtotal * descuentoPorcentajeVal) / 100);
-          const total = redondearCentavos(subtotal - descuentoMonto);
-
-          // Método de pago y cambio (solo efectivo; no se guarda, se devuelve para el ticket)
-          if (!['efectivo', 'tarjeta', 'transferencia'].includes(metodo_pago)) {
-            return { ok: false, error: 'Método de pago inválido' };
-          }
-          const totalRedondeado = Math.round(total * 100) / 100;
-          let pagoRecibido: number | null = null;
-          let cambio = 0;
-          if (metodo_pago === 'efectivo' && body.pago_recibido !== undefined && body.pago_recibido !== null && body.pago_recibido !== '') {
-            pagoRecibido = Number(body.pago_recibido);
-            if (!Number.isFinite(pagoRecibido) || pagoRecibido + 0.005 < totalRedondeado) {
-              return { ok: false, error: 'El pago recibido es menor al total de la venta' };
-            }
-            cambio = Math.round((pagoRecibido - totalRedondeado) * 100) / 100;
-          }
-
-          const result = await prisma.$transaction(async (tx) => {
-            const createdVenta = await tx.ventas.create({
-              data: {
-                usuario_id: Number(usuario_id),
-                fecha: new Date(),
-                subtotal,
-                descuento_porcentaje: descuentoPorcentajeVal,
-                descuento_monto: descuentoMonto,
-                total,
-                metodo_pago,
-                detalle: { create: detalleData }
-              },
-              include: {
-                detalle: { include: { producto: true, presentacion: true } },
-                usuario: { select: { id: true, nombre: true, usuario: true } }
-              }
-            });
-
-            // actualizar stock por producto (decrementando la cantidad en base)
-            for (const prodId of productIds) {
-              const requerido = Number(demandaPorProducto[prodId] || 0);
-              if (requerido === 0) continue;
-              await tx.productos.update({ where: { id: prodId }, data: { stock_actual: { decrement: requerido } } });
-            }
-
-            // crear movimientos por cada detalle (por presentacion)
-            for (const d of detalleData) {
-              const pres = presMap[d.presentacion_id];
-              const cantidadBase = (Number(pres.factor_a_base) || 1) * Number(d.cantidad_presentacion || 0);
-              await tx.inventario_movimientos.create({ data: {
-                producto_id: d.producto_id,
-                presentacion_id: d.presentacion_id,
-                tipo_movimiento: 'salida',
-                cantidad_base: cantidadBase,
-                fecha: new Date(),
-                comentario: `Venta #${createdVenta.id}`
-              }});
-            }
-
-            return createdVenta;
-          });
-
-          const ventaConDescuento = { ...result, subtotal, descuento_porcentaje: descuentoPorcentajeVal, descuento_monto: descuentoMonto, pago_recibido: pagoRecibido, cambio };
-          return ok(ventaConDescuento);
+          const r = await crearVenta(prisma, body);
+          return r.ok ? ok(r.data) : { ok: false, error: r.error, ...(r.details ? { details: r.details } : {}) };
         } catch (err) {
           console.error('Error creating sale IPC:', err);
           return { ok: false, error: 'Error al crear la venta' };
@@ -1103,370 +971,6 @@ ipcMain.handle(
   app.setPath("userData", `${app.getPath("userData")} (development)`);
 }
 
-// Agrupación de ventas para reportes. Cantidades en UNIDAD BASE del producto (kg/pieza/bulto);
-// precios por unidad base. Misma lógica que renderer/lib/reportes.ts (Next API en desarrollo).
-function agruparVentas(ventas: any[]) {
-  const byProduct: Record<string, any> = {};
-  const byDay: Record<string, any> = {};
-  const porMetodoPago: Record<string, { ventas: number; total: number }> = {
-    efectivo: { ventas: 0, total: 0 }, tarjeta: { ventas: 0, total: 0 }, transferencia: { ventas: 0, total: 0 },
-  };
-  let totalSinDescuento = 0;
-  let totalConDescuento = 0;
-  const dayKey = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-
-  for (const venta of ventas) {
-    const descPct = Number(venta.descuento_porcentaje || 0);
-    const ventaTotal = Number(venta.total || 0);
-    totalSinDescuento += Number(venta.subtotal || 0);
-    totalConDescuento += ventaTotal;
-
-    const metodo = String(venta.metodo_pago || 'efectivo');
-    if (!porMetodoPago[metodo]) porMetodoPago[metodo] = { ventas: 0, total: 0 };
-    porMetodoPago[metodo].ventas += 1;
-    porMetodoPago[metodo].total += ventaTotal;
-
-    const dk = dayKey(new Date(venta.fecha));
-    if (!byDay[dk]) byDay[dk] = { fecha: dk, ventas: 0, totalSinDescuento: 0, totalConDescuento: 0 };
-    byDay[dk].ventas += 1;
-
-    for (const d of venta.detalle || []) {
-      const cantPres = Number(d.cantidad_presentacion || 0);
-      const subtotal = Number(d.subtotal || 0);
-      const subtotalFinal = subtotal * (1 - descPct / 100);
-      const cantBase = cantPres * Number(d.presentacion?.factor_a_base ?? 1);
-
-      byDay[dk].totalSinDescuento += subtotal;
-      byDay[dk].totalConDescuento += subtotalFinal;
-
-      const key = String(d.producto_id);
-      if (!byProduct[key]) {
-        byProduct[key] = {
-          productoId: d.producto_id, nombre: d.producto?.nombre || 'Producto', unidad: d.producto?.unidad_base || '',
-          cantidad: 0, precioVenta: 0, descuentoPorcentaje: 0, precioFinal: 0, costo: 0, ganancia: 0, margenPorcentaje: 0,
-        };
-      }
-      const item = byProduct[key];
-      item.costo += cantBase * Number(d.precio_compra ?? d.producto?.precio_compra ?? 0);
-
-      const nuevaCantidad = item.cantidad + cantBase;
-      if (nuevaCantidad > 0) {
-        const pv = cantBase > 0 ? subtotal / cantBase : 0;
-        const pf = cantBase > 0 ? subtotalFinal / cantBase : 0;
-        item.precioVenta = (item.precioVenta * item.cantidad + pv * cantBase) / nuevaCantidad;
-        item.precioFinal = (item.precioFinal * item.cantidad + pf * cantBase) / nuevaCantidad;
-      }
-      item.cantidad = nuevaCantidad;
-      if (item.precioVenta > 0) item.descuentoPorcentaje = ((item.precioVenta - item.precioFinal) / item.precioVenta) * 100;
-      const ingreso = item.precioFinal * item.cantidad;
-      item.ganancia = ingreso - item.costo;
-      item.margenPorcentaje = ingreso > 0 ? (item.ganancia / ingreso) * 100 : 0;
-    }
-  }
-
-  const diferenciaDinero = totalSinDescuento - totalConDescuento;
-  return {
-    byProduct: Object.values(byProduct) as any[],
-    byDay: (Object.values(byDay) as any[]).sort((a, b) => a.fecha.localeCompare(b.fecha)),
-    numVentas: ventas.length,
-    porMetodoPago,
-    resumenDescuentos: {
-      totalSinDescuento, totalConDescuento, diferenciaDinero,
-      perdidaMargenPorcentaje: totalSinDescuento > 0 ? (diferenciaDinero / totalSinDescuento) * 100 : 0,
-    },
-  };
-}
-
-// Cancelación total de una venta: marca la venta (no se borra), repone stock y registra movimientos.
-// Misma lógica que renderer/lib/ventas-cancelar.ts (Next API en desarrollo).
-async function cancelarVenta(prisma: any, input: any): Promise<{ ok: boolean; error?: string; data?: any }> {
-  const ventaId = Number(input?.venta_id);
-  const motivo = String(input?.motivo ?? '').trim();
-  const usuarioId = Number(input?.usuario_id);
-  if (!ventaId) return { ok: false, error: 'Venta inválida' };
-  if (motivo.length < 3) return { ok: false, error: 'Escribe el motivo de la cancelación' };
-  if (!usuarioId) return { ok: false, error: 'Usuario no identificado' };
-
-  const usuario = await prisma.usuarios.findUnique({ where: { id: usuarioId } });
-  if (!usuario || !usuario.activo) return { ok: false, error: 'Usuario no autorizado' };
-
-  const venta = await prisma.ventas.findUnique({ where: { id: ventaId }, include: { detalle: { include: { presentacion: true } } } });
-  if (!venta) return { ok: false, error: 'Venta no encontrada' };
-  if (venta.estado === 'cancelada') return { ok: false, error: 'La venta ya estaba cancelada' };
-
-  if (usuario.rol !== 'admin') {
-    const mismoDia = new Date(venta.fecha).toDateString() === new Date().toDateString();
-    if (venta.usuario_id !== usuario.id || !mismoDia) {
-      return { ok: false, error: 'Solo un administrador puede cancelar ventas de otros usuarios o de días anteriores' };
-    }
-  }
-
-  try {
-    await prisma.$transaction(async (tx: any) => {
-      const upd = await tx.ventas.updateMany({
-        where: { id: ventaId, estado: 'completada' },
-        data: { estado: 'cancelada', cancelada_en: new Date(), cancelada_por: usuario.id, motivo_cancelacion: motivo },
-      });
-      if (upd.count === 0) throw new Error('YA_CANCELADA');
-      const porProducto: Record<number, number> = {};
-      for (const d of venta.detalle) {
-        const base = Number(d.cantidad_presentacion || 0) * Number(d.presentacion?.factor_a_base ?? 1);
-        porProducto[d.producto_id] = (porProducto[d.producto_id] || 0) + base;
-        await tx.inventario_movimientos.create({
-          data: { producto_id: d.producto_id, presentacion_id: d.presentacion_id, tipo_movimiento: 'entrada', cantidad_base: base, fecha: new Date(), comentario: `Cancelación de venta #${ventaId}` },
-        });
-      }
-      for (const pid of Object.keys(porProducto).map(Number)) {
-        await tx.productos.update({ where: { id: pid }, data: { stock_actual: { increment: porProducto[pid] } } });
-      }
-    });
-  } catch (e: any) {
-    if (e && e.message === 'YA_CANCELADA') return { ok: false, error: 'La venta ya estaba cancelada' };
-    throw e;
-  }
-  return { ok: true, data: { id: ventaId, total: Number(venta.total) } };
-}
-
-// ===== CAJA (turnos opcionales, retiros y corte) =====
-// Copia de renderer/lib/caja.ts (Next API en desarrollo). Si cambias una, cambia la otra.
-// Caja compartida con turnos OPCIONALES: se puede vender sin turno abierto.
-// Las ventas de un turno se determinan por fecha (entre apertura y cierre), no por una columna en Ventas.
-//
-//   efectivo esperado = fondo inicial + ventas en efectivo (total cobrado, sin cancelar)
-//                       - reembolsos en efectivo (ventas ANTERIORES al turno canceladas durante él)
-//                       - retiros
-//
-// IMPORTANTE: este archivo no debe tener imports ni tipos externos: su contenido se copia tal cual
-// a main/background.ts para el build empaquetado. Si cambias uno, actualiza el otro.
-
-type ResultadoCaja = { ok: boolean; error?: string; data?: any };
-
-const cajaNum = (v: any) => Number(v || 0);
-const cajaR2 = (n: number) => Math.round(n * 100) / 100;
-
-async function cajaUsuarioActivo(prisma: any, id: any) {
-  const uid = Number(id);
-  if (!uid) return null;
-  const u = await prisma.usuarios.findUnique({ where: { id: uid } });
-  return u && u.activo ? u : null;
-}
-
-async function cajaNombres(prisma: any, ids: any[]) {
-  const unicos = Array.from(new Set(ids.filter((x) => !!x).map(Number)));
-  const mapa: Record<number, string> = {};
-  if (unicos.length) {
-    const us = await prisma.usuarios.findMany({ where: { id: { in: unicos } }, select: { id: true, nombre: true } });
-    us.forEach((u: any) => (mapa[u.id] = u.nombre));
-  }
-  return mapa;
-}
-
-// Desglose del turno hasta la fecha `hasta` (ahora, si sigue abierto)
-async function cajaCalcularResumen(prisma: any, turno: any, hasta: Date) {
-  const desde = new Date(turno.abierto_en);
-  const ventas = await prisma.ventas.findMany({
-    where: { fecha: { gte: desde, lte: hasta } },
-    select: { total: true, subtotal: true, descuento_monto: true, metodo_pago: true, estado: true },
-  });
-
-  const porMetodo: Record<string, { ventas: number; total: number }> = {
-    efectivo: { ventas: 0, total: 0 },
-    tarjeta: { ventas: 0, total: 0 },
-    transferencia: { ventas: 0, total: 0 },
-  };
-  let nVentas = 0;
-  let totalVentas = 0;
-  let descuentos = 0;
-  const canceladas = { n: 0, total: 0 };
-  for (const v of ventas) {
-    if (v.estado === 'cancelada') {
-      canceladas.n += 1;
-      canceladas.total += cajaNum(v.total);
-      continue;
-    }
-    nVentas += 1;
-    totalVentas += cajaNum(v.total);
-    descuentos += cajaNum(v.descuento_monto);
-    const m = String(v.metodo_pago);
-    if (!porMetodo[m]) porMetodo[m] = { ventas: 0, total: 0 };
-    porMetodo[m].ventas += 1;
-    porMetodo[m].total += cajaNum(v.total);
-  }
-
-  // Ventas en efectivo de ANTES del turno que se cancelaron durante él: el dinero salió de la caja
-  const reemb = await prisma.ventas.aggregate({
-    where: { metodo_pago: 'efectivo', estado: 'cancelada', fecha: { lt: desde }, cancelada_en: { gte: desde, lte: hasta } },
-    _sum: { total: true },
-  });
-  const reembolsos = cajaNum(reemb._sum.total);
-
-  const retirosDb = await prisma.retiros_caja.findMany({ where: { turno_id: turno.id }, orderBy: { fecha: 'asc' } });
-  const nombres = await cajaNombres(prisma, retirosDb.map((r: any) => r.usuario_id));
-  const retiros = retirosDb.map((r: any) => ({
-    id: r.id,
-    fecha: r.fecha,
-    monto: cajaNum(r.monto),
-    concepto: r.concepto,
-    usuario_id: r.usuario_id,
-    usuario: nombres[r.usuario_id] || null,
-  }));
-  const totalRetiros = retiros.reduce((s: number, r: any) => s + r.monto, 0);
-
-  const fondo = cajaNum(turno.fondo_inicial);
-  return {
-    desde,
-    hasta,
-    fondo_inicial: cajaR2(fondo),
-    ventas: { n: nVentas, total: cajaR2(totalVentas), descuentos: cajaR2(descuentos) },
-    por_metodo: porMetodo,
-    canceladas_en_turno: { n: canceladas.n, total: cajaR2(canceladas.total) },
-    reembolsos_efectivo: cajaR2(reembolsos),
-    retiros,
-    total_retiros: cajaR2(totalRetiros),
-    efectivo_esperado: cajaR2(fondo + porMetodo.efectivo.total - reembolsos - totalRetiros),
-  };
-}
-
-function cajaFormatTurno(t: any, nombres: Record<number, string>) {
-  let resumen: any = null;
-  if (t.resumen_cierre) {
-    try { resumen = JSON.parse(t.resumen_cierre); } catch (e) { resumen = null; }
-  }
-  return {
-    id: t.id,
-    estado: t.estado,
-    abierto_en: t.abierto_en,
-    abierto_por: t.abierto_por,
-    abierto_por_nombre: nombres[t.abierto_por] || null,
-    fondo_inicial: cajaNum(t.fondo_inicial),
-    cerrado_en: t.cerrado_en,
-    cerrado_por: t.cerrado_por,
-    cerrado_por_nombre: t.cerrado_por ? nombres[t.cerrado_por] || null : null,
-    efectivo_esperado: t.efectivo_esperado == null ? null : cajaNum(t.efectivo_esperado),
-    efectivo_contado: t.efectivo_contado == null ? null : cajaNum(t.efectivo_contado),
-    diferencia: t.diferencia == null ? null : cajaNum(t.diferencia),
-    notas: t.notas,
-    resumen,
-  };
-}
-
-// Turno abierto (si lo hay) con su desglose en vivo. data: null si no hay turno abierto.
-async function cajaTurnoActual(prisma: any): Promise<ResultadoCaja> {
-  const t = await prisma.turnos.findFirst({ where: { estado: 'abierto' }, orderBy: { abierto_en: 'desc' } });
-  if (!t) return { ok: true, data: null };
-  const nombres = await cajaNombres(prisma, [t.abierto_por]);
-  const resumen = await cajaCalcularResumen(prisma, t, new Date());
-  return { ok: true, data: { ...cajaFormatTurno(t, nombres), resumen } };
-}
-
-async function cajaAbrirTurno(prisma: any, input: any): Promise<ResultadoCaja> {
-  const usuario = await cajaUsuarioActivo(prisma, input?.usuario_id);
-  if (!usuario) return { ok: false, error: 'Usuario no autorizado' };
-  const fondo = input?.fondo_inicial === '' || input?.fondo_inicial == null ? 0 : Number(input.fondo_inicial);
-  if (!Number.isFinite(fondo) || fondo < 0) return { ok: false, error: 'El fondo inicial debe ser 0 o más' };
-
-  const abierto = await prisma.turnos.findFirst({ where: { estado: 'abierto' } });
-  if (abierto) {
-    const n = await cajaNombres(prisma, [abierto.abierto_por]);
-    return { ok: false, error: `Ya hay un turno abierto${n[abierto.abierto_por] ? ' por ' + n[abierto.abierto_por] : ''}. Ciérralo antes de abrir otro.` };
-  }
-  const t = await prisma.turnos.create({
-    data: { abierto_en: new Date(), abierto_por: usuario.id, fondo_inicial: cajaR2(fondo), estado: 'abierto' },
-  });
-  return { ok: true, data: { id: t.id } };
-}
-
-async function cajaRegistrarRetiro(prisma: any, input: any): Promise<ResultadoCaja> {
-  const usuario = await cajaUsuarioActivo(prisma, input?.usuario_id);
-  if (!usuario) return { ok: false, error: 'Usuario no autorizado' };
-  const monto = Number(input?.monto);
-  const concepto = String(input?.concepto ?? '').trim();
-  if (!Number.isFinite(monto) || monto <= 0) return { ok: false, error: 'El monto del retiro debe ser mayor que 0' };
-  if (concepto.length < 3) return { ok: false, error: 'Escribe el concepto del retiro (por ejemplo "Pago a proveedor")' };
-
-  const t = await prisma.turnos.findFirst({ where: { estado: 'abierto' } });
-  if (!t) return { ok: false, error: 'No hay un turno abierto. Abre un turno para registrar retiros.' };
-
-  const resumen = await cajaCalcularResumen(prisma, t, new Date());
-  if (cajaR2(monto) > resumen.efectivo_esperado + 0.004) {
-    return { ok: false, error: `No puedes retirar más de lo que hay en caja (${resumen.efectivo_esperado.toFixed(2)}).` };
-  }
-  const r = await prisma.retiros_caja.create({
-    data: { turno_id: t.id, fecha: new Date(), monto: cajaR2(monto), concepto, usuario_id: usuario.id },
-  });
-  return { ok: true, data: { id: r.id } };
-}
-
-async function cajaCerrarTurno(prisma: any, input: any): Promise<ResultadoCaja> {
-  const usuario = await cajaUsuarioActivo(prisma, input?.usuario_id);
-  if (!usuario) return { ok: false, error: 'Usuario no autorizado' };
-  const contado = Number(input?.efectivo_contado);
-  if (input?.efectivo_contado === '' || input?.efectivo_contado == null || !Number.isFinite(contado) || contado < 0) {
-    return { ok: false, error: 'Escribe el efectivo que contaste en caja (0 o más)' };
-  }
-  const notas = String(input?.notas ?? '').trim() || null;
-
-  const t = await prisma.turnos.findFirst({ where: { estado: 'abierto' } });
-  if (!t) return { ok: false, error: 'No hay un turno abierto' };
-
-  const ahora = new Date();
-  const resumen = await cajaCalcularResumen(prisma, t, ahora);
-  const diferencia = cajaR2(contado - resumen.efectivo_esperado);
-
-  // updateMany con estado=abierto evita cerrar dos veces si llegan dos peticiones a la vez
-  const upd = await prisma.turnos.updateMany({
-    where: { id: t.id, estado: 'abierto' },
-    data: {
-      estado: 'cerrado',
-      cerrado_en: ahora,
-      cerrado_por: usuario.id,
-      efectivo_esperado: resumen.efectivo_esperado,
-      efectivo_contado: cajaR2(contado),
-      diferencia,
-      notas,
-      resumen_cierre: JSON.stringify(resumen),
-    },
-  });
-  if (upd.count === 0) return { ok: false, error: 'El turno ya estaba cerrado' };
-
-  const nombres = await cajaNombres(prisma, [t.abierto_por, usuario.id]);
-  const cerrado = await prisma.turnos.findUnique({ where: { id: t.id } });
-  return { ok: true, data: cajaFormatTurno(cerrado, nombres) };
-}
-
-// Historial de cortes: solo administradores
-async function cajaHistorial(prisma: any, input: any): Promise<ResultadoCaja> {
-  const usuario = await cajaUsuarioActivo(prisma, input?.usuario_id);
-  if (!usuario) return { ok: false, error: 'Usuario no autorizado' };
-  if (usuario.rol !== 'admin') return { ok: false, error: 'Solo un administrador puede ver el historial de cortes' };
-
-  const parse = (s: string) => {
-    const [y, m, d] = String(s).split('-').map(Number);
-    return new Date(y, m - 1, d, 0, 0, 0, 0);
-  };
-  const hoy = new Date();
-  const fin = input?.end ? parse(input.end) : new Date(hoy.getFullYear(), hoy.getMonth(), hoy.getDate(), 0, 0, 0, 0);
-  const ini = input?.start ? parse(input.start) : new Date(fin.getFullYear(), fin.getMonth(), fin.getDate() - 30, 0, 0, 0, 0);
-  if (isNaN(ini.getTime()) || isNaN(fin.getTime())) return { ok: false, error: 'Fechas inválidas (YYYY-MM-DD)' };
-  if (fin < ini) return { ok: false, error: 'La fecha fin no puede ser anterior a la de inicio' };
-  const finExcl = new Date(fin.getFullYear(), fin.getMonth(), fin.getDate() + 1, 0, 0, 0, 0);
-
-  const turnos = await prisma.turnos.findMany({
-    where: { estado: 'cerrado', abierto_en: { gte: ini, lt: finExcl } },
-    orderBy: { abierto_en: 'desc' },
-    take: 200,
-  });
-  const nombres = await cajaNombres(prisma, turnos.flatMap((t: any) => [t.abierto_por, t.cerrado_por]));
-  return { ok: true, data: turnos.map((t: any) => cajaFormatTurno(t, nombres)) };
-}
-
-// Redondeo a centavos (mitad hacia arriba) sin el error de coma flotante: 29.995 -> 30.00
-function redondearCentavos(n: number): number {
-  const x = Number(n);
-  if (!Number.isFinite(x)) return 0;
-  return Number(Math.round(Number(x.toFixed(8) + 'e2')) + 'e-2');
-}
-
 // Ruta global de la base de datos (se resuelve en runtime)
 let dbPath = "";
 let prisma: PrismaClientType | null = null;
@@ -1672,8 +1176,9 @@ function getPrisma(): PrismaClientType {
         const usuariosCount = await tmpPrisma.usuarios.count();
         if (usuariosCount === 0) {
           console.log('🌱 Seed: creando usuario admin por defecto');
-          const pwHash = await bcrypt.hash('admin', 10);
-          await tmpPrisma.usuarios.create({ data: { nombre: 'Administrador', usuario: 'admin', password_hash: pwHash, rol: 'admin', activo: true } });
+          const pwHash = await bcrypt.hash('admin123', 10);
+          // Clave inicial temporal: el sistema obliga a cambiarla en el primer inicio de sesión
+          await tmpPrisma.usuarios.create({ data: { nombre: 'Administrador', usuario: 'admin', password_hash: pwHash, rol: 'admin', activo: true, debe_cambiar_password: true } });
         }
       } catch (e) {
         console.error('Error running inline seed operations:', e);
@@ -1759,6 +1264,16 @@ function getPrisma(): PrismaClientType {
       } catch (e3) {
         console.error('Error comprobando/actualizando columnas de cancelación en Ventas:', e3);
       }
+      // Contraseña temporal: columna nueva en Usuarios
+      try {
+        const usrCols: any[] = await prismaRuntime.$queryRaw`PRAGMA table_info('Usuarios')` as any[];
+        if (!usrCols.some((c: any) => String(c.name).toLowerCase() === 'debe_cambiar_password')) {
+          console.log('🔧 Agregando columna Usuarios.debe_cambiar_password...');
+          await prismaRuntime.$executeRawUnsafe('ALTER TABLE Usuarios ADD COLUMN debe_cambiar_password BOOLEAN NOT NULL DEFAULT false');
+        }
+      } catch (e5) {
+        console.error('Error comprobando/actualizando Usuarios.debe_cambiar_password:', e5);
+      }
       // Caja: tablas de turnos y retiros
       try {
         const tablas: any[] = await prismaRuntime.$queryRaw`SELECT name FROM sqlite_master WHERE type='table' AND name IN ('Turnos','Retiros_caja')` as any[];
@@ -1817,35 +1332,37 @@ app.on("window-all-closed", () => {
 ipcMain.handle("get-db-path", async () => dbPath);
 
 // Autenticación vía IPC para producción (sin Next API)
-ipcMain.handle("auth:login", async (_event, payload: { usuario: string; password: string }) => {
+ipcMain.handle("auth:logout", async (event) => {
+  sesiones.delete(event.sender.id);
+  return { ok: true };
+});
+
+// Frenado básico de fuerza bruta: 5 fallos seguidos por usuario bloquean 60 s
+const intentosFallidos = new Map<string, { n: number; ultimo: number; hasta: number }>();
+
+ipcMain.handle("auth:login", async (event, payload: { usuario: string; password: string }) => {
   try {
+    const claveIntentos = String((payload && payload.usuario) || "").trim().toLowerCase();
+    const bloqueo = intentosFallidos.get(claveIntentos);
+    if (bloqueo && bloqueo.hasta > Date.now()) {
+      return { ok: false, error: "Demasiados intentos. Espera un minuto e inténtalo de nuevo." };
+    }
     const prisma = getPrisma();
-    const { usuario, password } = payload || ({} as any);
-    if (!usuario || !password) {
-      return { ok: false, error: "Parámetros inválidos" };
+    const r = await autenticar(prisma, (pw, h) => bcrypt.compare(pw, h), payload);
+    if (!r.ok) {
+      if (r.credenciales) {
+        const prev = intentosFallidos.get(claveIntentos);
+        const n = (prev && Date.now() - prev.ultimo < 600000 ? prev.n : 0) + 1;
+        intentosFallidos.set(claveIntentos, { n, ultimo: Date.now(), hasta: n >= 5 ? Date.now() + 60000 : 0 });
+      }
+      return { ok: false, error: r.error };
     }
-    const user = await prisma.usuarios.findUnique({ where: { usuario } });
-    if (!user) {
-      return { ok: false, error: "Usuario o contraseña inválidos" };
-    }
-    const ok = await bcrypt.compare(password, user.password_hash);
-    if (!ok) {
-      return { ok: false, error: "Usuario o contraseña inválidos" };
-    }
-    if (!user.activo) {
-      return { ok: false, error: "Usuario desactivado" };
-    }
-    // Retorna info mínima del usuario
-    return {
-      ok: true,
-      data: {
-        id: user.id,
-        nombre: user.nombre,
-        usuario: user.usuario,
-        rol: user.rol,
-        activo: user.activo,
-      },
-    };
+    intentosFallidos.delete(claveIntentos);
+    // Abre la sesión en main, ligada a esta ventana
+    const wcId = event.sender.id;
+    sesiones.set(wcId, { id: r.data.id, debeCambiar: Boolean(r.data.debe_cambiar_password) });
+    event.sender.once("destroyed", () => sesiones.delete(wcId));
+    return { ok: true, data: r.data };
   } catch (err) {
     console.error("IPC auth:login error", err);
     return { ok: false, error: (err as any)?.message || "Error interno" };

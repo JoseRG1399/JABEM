@@ -7,6 +7,9 @@
   "main": "app/background.js",
  "scripts": {
   "dev": "nextron",
+  "predev": "node ./scripts/make-seed.js --if-missing",
+  "prebuild": "node ./scripts/make-seed.js",
+  "prepack": "node ./scripts/make-seed.js",
   "prebuild:win": "node ./scripts/make-seed.js",
   "build:win": "nextron build --win nsis",
   "build": "nextron build",

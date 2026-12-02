@@ -1,6 +1,6 @@
 import type { NextApiRequest, NextApiResponse } from 'next';
 import { PrismaClient } from '@prisma/client';
-import { cancelarVenta } from '../../../lib/ventas-cancelar';
+import { cancelarVenta } from '../../../../shared/ventas-cancelar';
 
 const g = global as unknown as { prisma?: PrismaClient };
 const prisma = g.prisma ?? new PrismaClient();

@@ -1,6 +1,6 @@
 import type { NextApiRequest, NextApiResponse } from 'next';
 import { PrismaClient } from '@prisma/client';
-import { cajaAbrirTurno, cajaCerrarTurno, cajaHistorial, cajaRegistrarRetiro, cajaTurnoActual } from '../../../lib/caja';
+import { cajaAbrirTurno, cajaCerrarTurno, cajaHistorial, cajaRegistrarRetiro, cajaTurnoActual } from '../../../../shared/caja';
 
 const g = global as unknown as { prisma?: PrismaClient };
 const prisma = g.prisma ?? new PrismaClient();

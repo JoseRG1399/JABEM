@@ -8,13 +8,15 @@ datasource db {
 }
 
 model Usuarios {
-  id            Int      @id @default(autoincrement())
-  nombre        String
-  usuario       String   @unique
-  password_hash String
-  rol           Rol
-  activo        Boolean  @default(true)
-  ventas        Ventas[]
+  id                    Int      @id @default(autoincrement())
+  nombre                String
+  usuario               String   @unique
+  password_hash         String
+  rol                   Rol
+  activo                Boolean  @default(true)
+  // true = debe elegir una contraseña nueva antes de usar el sistema (usuario nuevo o clave por defecto)
+  debe_cambiar_password Boolean  @default(false)
+  ventas                Ventas[]
 }
 
 model Configuracion {

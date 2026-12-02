@@ -23,6 +23,7 @@ async function main() {
       password_hash,
       rol: Rol.admin,
       activo: true,
+      debe_cambiar_password: true, // clave inicial temporal: se obliga a cambiarla en el primer inicio de sesión
     },
   });
 

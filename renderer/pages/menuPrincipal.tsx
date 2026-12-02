@@ -48,6 +48,8 @@ export default function MenuPrincipal() {
     }, [router]);
 
     function handleLogout() {
+        // Cierra también la sesión en el proceso main
+        try { (window as any).ipc?.invoke?.("auth:logout"); } catch (e) { /* ignorar */ }
         window.localStorage.removeItem("jabemUser");
         router.push("/login");
     }

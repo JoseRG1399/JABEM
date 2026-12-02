@@ -17,3 +17,11 @@ dist
 
 # environment variables
 .env
+# base de datos local y respaldos (la semilla se genera con scripts/make-seed.js)
+*.db
+*.db-journal
+*.db.bak-*
+
+# salidas de compilación
+renderer/app
+*.tsbuildinfo

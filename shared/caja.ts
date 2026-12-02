@@ -5,8 +5,8 @@
 //                       - reembolsos en efectivo (ventas ANTERIORES al turno canceladas durante él)
 //                       - retiros
 //
-// IMPORTANTE: este archivo no debe tener imports ni tipos externos: su contenido se copia tal cual
-// a main/background.ts para el build empaquetado. Si cambias uno, actualiza el otro.
+// IMPORTANTE: fuente ÚNICA, importada por main/background.ts (app empaquetada) y por la Next API (desarrollo).
+// No debe importar nada externo: Prisma llega por parámetro.
 
 export type ResultadoCaja = { ok: boolean; error?: string; data?: any };
 

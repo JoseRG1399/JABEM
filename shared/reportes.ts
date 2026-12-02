@@ -1,4 +1,4 @@
-// Agrupación de ventas para los reportes (espejo de la lógica del IPC en main/background.ts).
+// Agrupación de ventas para los reportes. Fuente ÚNICA: la usan main/background.ts y la Next API de desarrollo.
 // Cada venta debe incluir: detalle { producto, presentacion }.
 //
 // Las cantidades se expresan en la UNIDAD BASE del producto (kg, pieza o bulto): una venta de
