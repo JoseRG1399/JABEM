@@ -115,30 +115,30 @@ export default function UsuariosPage() {
     }, [search, filterRol]);
 
     return (
-        <div className="min-h-screen bg-[#091B26] p-6 sm:p-8 text-neutral-900">
+        <div className="min-h-screen bg-app p-6 sm:p-8 text-ink">
             <div className="mx-auto max-w-6xl space-y-6">
                 <button
                     onClick={() => window.location.href = "/menuPrincipal"}
-                    className="mb-4 px-4 py-2 rounded-xl bg-[#038C65] text-white font-semibold shadow hover:bg-[#027857]"
+                    className="mb-4 px-4 py-2 rounded-xl bg-brand text-white font-semibold shadow hover:bg-brand-hover"
                 >
                     ← Volver al menú principal
                 </button>
                 <header className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
                     <div>
-                        <h1 className="text-2xl font-bold text-[#038C65] tracking-tight">Gestión de usuarios</h1>
-                        <p className="text-sm !text-white">
+                        <h1 className="text-2xl font-bold text-brand-text tracking-tight">Gestión de usuarios</h1>
+                        <p className="text-sm !text-ink">
                             Administra el acceso al sistema. Crea, busca y elimina usuarios.
                         </p>
                     </div>
 
                     <div className="flex gap-3">
-                        <div className="rounded-xl border bg-white px-4 py-2 text-center shadow-sm">
-                            <div className="!text-sm !text-neutral-900">Total</div>
-                            <div className="!text-lg !font-semibold !text-neutral-900">{usuarios.length}</div>
+                        <div className="rounded-xl border bg-surface px-4 py-2 text-center shadow-sm">
+                            <div className="!text-sm !text-ink">Total</div>
+                            <div className="!text-lg !font-semibold !text-ink">{usuarios.length}</div>
                         </div>
-                        <div className="rounded-xl border bg-white px-4 py-2 text-center shadow-sm">
-                            <div className="!text-sm text-neutral-900">Mostrando</div>
-                            <div className="!text-lg font-semibold !text-neutral-900">{filtrados.length}</div>
+                        <div className="rounded-xl border bg-surface px-4 py-2 text-center shadow-sm">
+                            <div className="!text-sm text-ink">Mostrando</div>
+                            <div className="!text-lg font-semibold !text-ink">{filtrados.length}</div>
                         </div>
                     </div>
                 </header>
@@ -146,8 +146,8 @@ export default function UsuariosPage() {
                 {/* Panel de acciones y formulario */}
                 <section className="grid gap-6 lg:grid-cols-3">
                     {/* Crear usuario */}
-                    <div className="lg:col-span-1 rounded-2xl border bg-white p-5 shadow-sm">
-                        <h2 className="mb-4 text-base font-semibold text-neutral-800">Crear usuario</h2>
+                    <div className="lg:col-span-1 rounded-2xl border bg-surface p-5 shadow-sm">
+                        <h2 className="mb-4 text-base font-semibold text-ink">Crear usuario</h2>
                         <form className="grid grid-cols-1 gap-3" onSubmit={handleCreate}>
                             <input
                                 name="nombre"
@@ -155,7 +155,7 @@ export default function UsuariosPage() {
                                 onChange={handleInput}
                                 placeholder="Nombre"
                                 required
-                                className="rounded-xl border px-3 py-2 outline-none ring-0 focus:border-[#038C65]/50 focus:ring-2 focus:ring-[#038C65]/20 text-black bg-white"
+                                className="rounded-xl border px-3 py-2 outline-none ring-0 focus:border-brand/50 focus:ring-2 focus:ring-brand/20 text-ink bg-surface"
                             />
                             <input
                                 name="usuario"
@@ -163,7 +163,7 @@ export default function UsuariosPage() {
                                 onChange={handleInput}
                                 placeholder="Usuario"
                                 required
-                                className="rounded-xl border px-3 py-2 outline-none ring-0 focus:border-[#038C65]/50 focus:ring-2 focus:ring-[#038C65]/20 text-black bg-white"
+                                className="rounded-xl border px-3 py-2 outline-none ring-0 focus:border-brand/50 focus:ring-2 focus:ring-brand/20 text-ink bg-surface"
                             />
                             <input
                                 name="password"
@@ -172,13 +172,13 @@ export default function UsuariosPage() {
                                 placeholder="Contraseña"
                                 type="password"
                                 required
-                                className="rounded-xl border px-3 py-2 outline-none ring-0 focus:border-[#038C65]/50 focus:ring-2 focus:ring-[#038C65]/20 text-black bg-white"
+                                className="rounded-xl border px-3 py-2 outline-none ring-0 focus:border-brand/50 focus:ring-2 focus:ring-brand/20 text-ink bg-surface"
                             />
                             <select
                                 name="rol"
                                 value={form.rol}
                                 onChange={handleInput}
-                                className="rounded-xl border px-3 py-2 outline-none ring-0 focus:border-[#038C65]/50 focus:ring-2 focus:ring-[#038C65]/20 text-black bg-white"
+                                className="rounded-xl border px-3 py-2 outline-none ring-0 focus:border-brand/50 focus:ring-2 focus:ring-brand/20 text-ink bg-surface"
                             >
                                 <option value="admin">Admin</option>
                                 <option value="vendedor">Vendedor</option>
@@ -186,7 +186,7 @@ export default function UsuariosPage() {
                             <button
                                 type="submit"
                                 disabled={creating}
-                                className="mt-2 inline-flex items-center justify-center gap-2 rounded-xl bg-[#038C65] px-4 py-2 font-semibold text-white shadow-sm transition hover:bg-[#027857] disabled:opacity-60"
+                                className="mt-2 inline-flex items-center justify-center gap-2 rounded-xl bg-brand px-4 py-2 font-semibold text-white shadow-sm transition hover:bg-brand-hover disabled:opacity-60"
                             >
                                 {/* Icono plus */}
                                 <svg viewBox="0 0 20 20" fill="currentColor" className="h-4 w-4"><path d="M10 3a1 1 0 0 1 1 1v5h5a1 1 0 1 1 0 2h-5v5a1 1 0 1 1-2 0v-5H4a1 1 0 1 1 0-2h5V4a1 1 0 0 1 1-1z" /></svg>
@@ -198,7 +198,7 @@ export default function UsuariosPage() {
 
                     {/* Filtros y tabla */}
                     <div className="lg:col-span-2 space-y-4">
-                        <div className="rounded-2xl border bg-white p-4 shadow-sm">
+                        <div className="rounded-2xl border bg-surface p-4 shadow-sm">
                             <div className="grid gap-3 sm:grid-cols-3">
                                 <div className="sm:col-span-2">
                                     <div className="relative">
@@ -206,17 +206,17 @@ export default function UsuariosPage() {
                                             value={search}
                                             onChange={(e) => setSearch(e.target.value)}
                                             placeholder="Buscar por nombre, usuario o rol..."
-                                            className="w-full rounded-xl border px-3 py-2 pl-9 outline-none ring-0 focus:border-[#038C65]/50 focus:ring-2 focus:ring-[#038C65]/20 text-black bg-white"
+                                            className="w-full rounded-xl border px-3 py-2 pl-9 outline-none ring-0 focus:border-brand/50 focus:ring-2 focus:ring-brand/20 text-ink bg-surface"
                                         />
                                         {/* ícono lupa */}
-                                        <svg viewBox="0 0 24 24" className="pointer-events-none absolute left-2.5 top-2.5 h-5 w-5 text-neutral-400" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="11" cy="11" r="8"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line></svg>
+                                        <svg viewBox="0 0 24 24" className="pointer-events-none absolute left-2.5 top-2.5 h-5 w-5 text-muted" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="11" cy="11" r="8"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line></svg>
                                     </div>
                                 </div>
                                 <div>
                                     <select
                                         value={filterRol}
                                         onChange={(e) => setFilterRol(e.target.value)}
-                                        className="w-full rounded-xl border px-3 py-2 outline-none ring-0 focus:border-[#038C65]/50 focus:ring-2 focus:ring-[#038C65]/20 text-black bg-white"
+                                        className="w-full rounded-xl border px-3 py-2 outline-none ring-0 focus:border-brand/50 focus:ring-2 focus:ring-brand/20 text-ink bg-surface"
                                     >
                                         <option value="todos">Todos los roles</option>
                                         <option value="admin">Admin</option>
@@ -226,12 +226,12 @@ export default function UsuariosPage() {
                             </div>
                         </div>
 
-                        <div className="overflow-hidden rounded-2xl border bg-white shadow-sm">
+                        <div className="overflow-hidden rounded-2xl border bg-surface shadow-sm">
                             {/* Tabla */}
                             <div className="overflow-x-auto">
-                                <table className="min-w-full text-left text-sm text-black">
+                                <table className="min-w-full text-left text-sm text-ink">
                                     <thead>
-                                        <tr className="bg-[#038C65]/10 text-[#045b45]">
+                                        <tr className="bg-brand/10 text-[#045b45]">
                                             <th className="px-4 py-3 font-semibold">#</th>
                                             <th className="px-4 py-3 font-semibold">Nombre</th>
                                             <th className="px-4 py-3 font-semibold">Usuario</th>
@@ -244,29 +244,29 @@ export default function UsuariosPage() {
                                         {loading && (
                                             [...Array(6)].map((_, i) => (
                                                 <tr key={`skeleton-${i}`} className="animate-pulse">
-                                                    <td className="px-4 py-3"><div className="h-4 w-6 rounded bg-neutral-200" /></td>
-                                                    <td className="px-4 py-3"><div className="h-4 w-40 rounded bg-neutral-200" /></td>
-                                                    <td className="px-4 py-3"><div className="h-4 w-32 rounded bg-neutral-200" /></td>
-                                                    <td className="px-4 py-3"><div className="h-6 w-20 rounded-full bg-neutral-200" /></td>
-                                                    <td className="px-4 py-3"><div className="h-6 w-12 rounded-full bg-neutral-200" /></td>
-                                                    <td className="px-4 py-3 text-right"><div className="ml-auto h-8 w-24 rounded bg-neutral-200" /></td>
+                                                    <td className="px-4 py-3"><div className="h-4 w-6 rounded bg-line" /></td>
+                                                    <td className="px-4 py-3"><div className="h-4 w-40 rounded bg-line" /></td>
+                                                    <td className="px-4 py-3"><div className="h-4 w-32 rounded bg-line" /></td>
+                                                    <td className="px-4 py-3"><div className="h-6 w-20 rounded-full bg-line" /></td>
+                                                    <td className="px-4 py-3"><div className="h-6 w-12 rounded-full bg-line" /></td>
+                                                    <td className="px-4 py-3 text-right"><div className="ml-auto h-8 w-24 rounded bg-line" /></td>
                                                 </tr>
                                             ))
                                         )}
 
                                         {!loading && pageData.length === 0 && (
                                             <tr>
-                                                <td colSpan={6} className="px-4 py-10 text-center text-neutral-500">
+                                                <td colSpan={6} className="px-4 py-10 text-center text-muted">
                                                     No se encontraron usuarios con los filtros aplicados.
                                                 </td>
                                             </tr>
                                         )}
 
                                         {!loading && pageData.map((u) => (
-                                            <tr key={u.id} className="hover:bg-neutral-50">
-                                                <td className="px-4 py-3 text-neutral-500">{u.id}</td>
-                                                <td className="px-4 py-3 font-medium text-neutral-800">{u.nombre}</td>
-                                                <td className="px-4 py-3 text-neutral-700">{u.usuario}</td>
+                                            <tr key={u.id} className="hover:bg-surface2">
+                                                <td className="px-4 py-3 text-muted">{u.id}</td>
+                                                <td className="px-4 py-3 font-medium text-ink">{u.nombre}</td>
+                                                <td className="px-4 py-3 text-ink">{u.usuario}</td>
                                                 <td className="px-4 py-3">
                                                     <span className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-xs font-semibold ${u.rol === "admin"
                                                         ? "bg-emerald-100 text-emerald-700"
@@ -279,7 +279,7 @@ export default function UsuariosPage() {
                                                 </td>
                                                 <td className="px-4 py-3">
                                                     <span className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium ${u.activo === false
-                                                        ? "bg-neutral-200 text-neutral-600"
+                                                        ? "bg-line text-muted"
                                                         : "bg-green-100 text-green-700"
                                                         }`}>
                                                         <span className={`h-1.5 w-1.5 rounded-full ${u.activo === false ? "bg-neutral-500" : "bg-green-600"}`}></span>
@@ -308,21 +308,21 @@ export default function UsuariosPage() {
                             {/* Paginación */}
                             {!loading && filtrados.length > pageSize && (
                                 <div className="flex items-center justify-between border-t px-4 py-3">
-                                    <div className="text-sm text-neutral-600">
+                                    <div className="text-sm text-muted">
                                         Página <span className="font-semibold">{pageSafe}</span> de {totalPages}
                                     </div>
                                     <div className="flex gap-2">
                                         <button
                                             onClick={() => setPage((p) => Math.max(1, p - 1))}
                                             disabled={pageSafe === 1}
-                                            className="rounded-lg border px-3 py-1.5 text-sm font-medium text-neutral-700 disabled:opacity-50"
+                                            className="rounded-lg border px-3 py-1.5 text-sm font-medium text-ink disabled:opacity-50"
                                         >
                                             Anterior
                                         </button>
                                         <button
                                             onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
                                             disabled={pageSafe === totalPages}
-                                            className="rounded-lg border px-3 py-1.5 text-sm font-medium text-neutral-700 disabled:opacity-50"
+                                            className="rounded-lg border px-3 py-1.5 text-sm font-medium text-ink disabled:opacity-50"
                                         >
                                             Siguiente
                                         </button>

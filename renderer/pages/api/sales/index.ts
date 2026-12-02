@@ -1,5 +1,6 @@
 import { NextApiRequest, NextApiResponse } from "next";
 import { PrismaClient } from "@prisma/client";
+import { crearVenta } from "../../../../shared/ventas-crear";
 
 const prisma = new PrismaClient();
 
@@ -18,117 +19,12 @@ export default async function handler(
 
 async function handleCreateSale(req: NextApiRequest, res: NextApiResponse) {
   try {
-    const { usuario_id, metodo_pago, items, descuento_porcentaje } = req.body;
-
-    if (!usuario_id || !metodo_pago || !items || items.length === 0) {
-      return res.status(400).json({ message: "Datos incompletos" });
+    // La lógica vive en shared/ventas-crear.ts (la misma que usa el IPC de la app empaquetada)
+    const r = await crearVenta(prisma, req.body);
+    if (!r.ok) {
+      return res.status(r.status || 400).json({ message: r.error, error: r.error, ...(r.details ? { details: r.details } : {}) });
     }
-
-    // Calcular el subtotal
-    let subtotal = 0;
-    const detalleData = [];
-
-    for (const item of items) {
-      const presentacion = await prisma.presentaciones_producto.findUnique({
-        where: { id: item.presentacion_id },
-        include: { producto: true },
-      });
-
-      if (!presentacion) {
-        return res.status(404).json({
-          message: `Presentación ${item.presentacion_id} no encontrada`,
-        });
-      }
-
-      const itemSubtotal = Number(presentacion.precio_unitario) * item.cantidad;
-      subtotal += itemSubtotal;
-
-      detalleData.push({
-        producto_id: presentacion.producto_id,
-        presentacion_id: item.presentacion_id,
-        cantidad_presentacion: item.cantidad,
-        precio_unitario: presentacion.precio_unitario,
-        precio_compra: presentacion.producto?.precio_compra ?? 0,
-        subtotal: itemSubtotal,
-      });
-    }
-
-    // Calcular descuento y total
-    const descuentoPorcentajeVal = descuento_porcentaje || 0;
-    const descuentoMonto = (subtotal * descuentoPorcentajeVal) / 100;
-    const total = subtotal - descuentoMonto;
-
-    // Crear la venta con sus detalles
-    const venta = await prisma.ventas.create({
-      data: {
-        usuario_id,
-        fecha: new Date(),
-        subtotal,
-        descuento_porcentaje: descuentoPorcentajeVal,
-        descuento_monto: descuentoMonto,
-        total,
-        metodo_pago,
-        detalle: {
-          create: detalleData,
-        },
-      },
-      include: {
-        detalle: {
-          include: {
-            producto: true,
-            presentacion: true,
-          },
-        },
-        usuario: {
-          select: {
-            id: true,
-            nombre: true,
-            usuario: true,
-          },
-        },
-      },
-    });
-
-    // Agregar información de descuento a la respuesta
-    const ventaConDescuento = {
-      ...venta,
-      subtotal,
-      descuento_porcentaje: descuentoPorcentajeVal,
-      descuento_monto: descuentoMonto,
-    };
-
-    // Actualizar inventario y crear movimientos
-    for (const item of items) {
-      const presentacion = await prisma.presentaciones_producto.findUnique({
-        where: { id: item.presentacion_id },
-      });
-
-      const cantidadBase = Number(presentacion.factor_a_base) * item.cantidad;
-
-      // Actualizar stock
-      await prisma.productos.update({
-        where: { id: presentacion.producto_id },
-        data: {
-          stock_actual: {
-            decrement: cantidadBase,
-          },
-        },
-      });
-
-      // Registrar movimiento de inventario
-      await prisma.inventario_movimientos.create({
-        data: {
-          producto_id: presentacion.producto_id,
-          presentacion_id: item.presentacion_id,
-          tipo_movimiento: "salida",
-          cantidad_base: cantidadBase,
-          fecha: new Date(),
-          comentario: `Venta #${venta.id}`,
-        },
-      });
-    }
-
-    return res.status(200).json(ventaConDescuento);
+    return res.status(200).json(r.data);
   } catch (error) {
     console.error("Error creating sale:", error);
     return res.status(500).json({ message: "Error al crear la venta", error: error.message });

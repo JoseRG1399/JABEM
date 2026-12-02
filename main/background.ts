@@ -3,11 +3,62 @@ import fs from "fs";
 import { app, BrowserWindow, ipcMain } from "electron";
 import serve from "electron-serve";
 import { createWindow } from "./helpers";
+import { iniciarRespaldos, respaldoAutomatico } from "./respaldos";
+import { iniciarLicencias, motivoSinVentas } from "./licencias";
 // Use type-only imports to avoid bundling at build time
 import type { PrismaClient as PrismaClientType } from "@prisma/client";
 import bcrypt from "bcryptjs";
+import { aplicarMigracionesPendientes } from "./helpers/migrations";
+// Lógica de negocio compartida con la Next API de desarrollo (carpeta /shared, una sola fuente)
+import { crearVenta } from "../shared/ventas-crear";
+import { cancelarVenta } from "../shared/ventas-cancelar";
+import { listarProductosVenta } from "../shared/ventas-productos";
+import { ajustarStock } from "../shared/inventario";
+import { crearUsuario, actualizarUsuario, eliminarUsuario } from "../shared/usuarios";
+import { agruparVentas } from "../shared/reportes";
+import { autenticar, cambiarPassword } from "../shared/auth";
+import { cajaAbrirTurno, cajaCerrarTurno, cajaHistorial, cajaRegistrarRetiro, cajaTurnoActual } from "../shared/caja";
 
 const isProd = process.env.NODE_ENV === "production";
+
+// Todas las ventanas (la principal y las de impresión) se abren maximizadas
+app.on("browser-window-created", (_event, ventana) => ventana.maximize());
+
+// ===== SESIONES (autorización en el proceso main) =====
+// La sesión vive aquí, ligada a la ventana (webContents.id) que hizo login. El renderer solo guarda
+// datos de presentación en localStorage: el rol y el usuario que cuentan son los de esta tabla,
+// que además se revalidan contra la DB en cada llamada (usuario desactivado o con rol cambiado).
+// debeCambiar: el usuario aún usa una clave temporal; mientras sea true solo puede cambiarla.
+type SesionUsuario = { id: number; debeCambiar: boolean };
+const sesiones = new Map<number, SesionUsuario>();
+
+// Rutas accesibles sin sesión (la pantalla de login muestra los datos de la tienda)
+const RUTAS_PUBLICAS = new Set(["/api/auth/store"]);
+
+// Rutas permitidas a cualquier usuario autenticado (vendedor o admin). Las reglas más finas
+// (p. ej. cancelar ventas ajenas, historial de cortes) las aplica cada handler con el usuario de la sesión.
+const RUTAS_AUTENTICADOS: Array<[string, string]> = [
+  ["GET", "/api/config/configuracion"],
+  ["GET", "/api/productregister/categorias-listar"],
+  ["GET", "/api/sales/productos"],
+  ["POST", "/api/auth/cambiar-password"],
+  ["POST", "/api/sales"],
+  ["GET", "/api/sales/historial"],
+  ["POST", "/api/sales/cancelar"],
+  ["GET", "/api/caja/turno"],
+  ["POST", "/api/caja/abrir"],
+  ["POST", "/api/caja/retiro"],
+  ["POST", "/api/caja/cerrar"],
+  ["GET", "/api/caja/historial"],
+];
+
+// Devuelve un mensaje de error si el usuario no puede usar la ruta; null si puede.
+// Todo lo que no esté en las listas anteriores es solo para administradores (denegar por defecto).
+function autorizarRuta(rol: string, method: string, pathSinQuery: string): string | null {
+  if (rol === "admin") return null;
+  const permitida = RUTAS_AUTENTICADOS.some(([m, p]) => m === method && p === pathSinQuery);
+  return permitida ? null : "No tienes permisos para realizar esta acción";
+}
 
 // Forward main-process console output to renderer windows for easier debugging
 // The renderer can subscribe via: window.ipc.on('main-log', (payload) => console.log('main-log', payload))
@@ -75,10 +126,15 @@ if (isProd) {
 ipcMain.handle(
   "api:call",
   async (
-    _event,
+    event,
     req: { path: string; method: string; body?: any; headers?: Record<string, string> }
   ) => {
     try {
+      // Solo la propia app (app://) puede invocar el router de API
+      const origen = (event as any).senderFrame?.url || "";
+      if (!origen.startsWith("app://")) {
+        return { ok: false, error: "Origen no autorizado" };
+      }
       // Wait for DB bootstrap (migrations + seeder) to complete in startup
       try {
         if (typeof (global as any).__dbReadyPromise === 'object' && (global as any).__dbReadyPromise) {
@@ -94,10 +150,42 @@ ipcMain.handle(
         console.error('getPrisma() failed inside api:call handler:', e);
         return { ok: false, error: 'DB not initialized: ' + ((e && (e as any).message) || String(e)) };
       }
-      const rawPath = (req.path || "").toString();
+      let rawPath = (req.path || "").toString();
       const reqPath = rawPath.toLowerCase();
       const method = (req.method || "GET").toUpperCase();
-      const body = req.body || {};
+      let body = req.body || {};
+
+      // --- Autenticación y autorización ---
+      const pathSinQuery = reqPath.split("?")[0].replace(/\/+$/, "");
+      let sesion: SesionUsuario | undefined;
+      if (!RUTAS_PUBLICAS.has(pathSinQuery)) {
+        sesion = sesiones.get(event.sender.id);
+        if (!sesion) return { ok: false, code: "NO_AUTH", error: "Sesión no iniciada o expirada. Inicia sesión de nuevo." };
+        // Revalida contra la DB: si el usuario fue desactivado o cambió de rol, aplica de inmediato
+        const actual = await prisma.usuarios.findUnique({ where: { id: sesion.id }, select: { id: true, rol: true, activo: true } });
+        if (!actual || !actual.activo) {
+          sesiones.delete(event.sender.id);
+          return { ok: false, code: "NO_AUTH", error: "Tu usuario ya no está activo. Inicia sesión de nuevo." };
+        }
+        // Con clave temporal solo se puede cambiar la contraseña
+        if (sesion.debeCambiar && pathSinQuery !== "/api/auth/cambiar-password") {
+          return { ok: false, code: "MUST_CHANGE_PASSWORD", error: "Debes cambiar tu contraseña antes de continuar." };
+        }
+        const denegado = autorizarRuta(actual.rol, method, pathSinQuery);
+        if (denegado) return { ok: false, code: "FORBIDDEN", error: denegado };
+        // La identidad sale de la sesión, nunca de lo que mande el renderer
+        if (body && typeof body === "object" && !Array.isArray(body)) {
+          body = { ...body, usuario_id: actual.id };
+        }
+        // Rutas que leen usuario_id desde la query (historial de cortes)
+        if (rawPath.includes("?")) {
+          const u = new URL(`http://x${rawPath}`);
+          if (u.searchParams.has("usuario_id")) {
+            u.searchParams.set("usuario_id", String(actual.id));
+            rawPath = u.pathname + u.search;
+          }
+        }
+      }
 
       // Helper: serialize Prisma results to plain JSON so they can be sent via IPC
       const serialize = (v: any) => {
@@ -135,6 +223,13 @@ ipcMain.handle(
         /* ignore logging errors */
       }
 
+      // AUTH - cambio de contraseña del propio usuario (la identidad sale de la sesión) ---
+      if (reqPath === "/api/auth/cambiar-password" && method === "POST" && sesion) {
+        const r = await cambiarPassword(prisma, (pw, h) => bcrypt.compare(pw, h), (pw) => bcrypt.hash(pw, 10), { ...body, id: sesion.id });
+        if (r.ok) sesion.debeCambiar = false;
+        return r.ok ? ok(r.data) : { ok: false, error: r.error };
+      }
+
       // USUARIOS -------------------------------------------------------------
       if (reqPath === "/api/usuarios/listar" && method === "GET") {
         const usuarios = await prisma.usuarios.findMany({
@@ -164,22 +259,18 @@ ipcMain.handle(
       }
 
       if (reqPath === "/api/usuarios/crear" && method === "POST") {
-        const { nombre, usuario, password, rol } = body;
-        if (!nombre || !usuario || !password || !rol) {
-          return { ok: false, error: "Faltan campos requeridos" };
-        }
-        const password_hash = await bcrypt.hash(password, 10);
-        const nuevo = await prisma.usuarios.create({
-          data: { nombre, usuario, password_hash, rol, activo: true },
-        });
-        return { ok: true, data: { id: nuevo.id } };
+        const r = await crearUsuario(prisma, (pw) => bcrypt.hash(pw, 10), body);
+        return r.ok ? ok(r.data) : { ok: false, error: r.error };
+      }
+
+      if (reqPath === "/api/usuarios/actualizar" && method === "PUT") {
+        const r = await actualizarUsuario(prisma, body);
+        return r.ok ? ok(r.data) : { ok: false, error: r.error };
       }
 
       if (reqPath === "/api/usuarios/eliminar" && method === "DELETE") {
-        const { id } = body;
-        if (!id) return { ok: false, error: "ID requerido" };
-        await prisma.usuarios.delete({ where: { id: Number(id) } });
-        return { ok: true, data: { id } };
+        const r = await eliminarUsuario(prisma, body);
+        return r.ok ? ok(r.data) : { ok: false, error: r.error };
       }
 
       // PRODUCT REGISTER ----------------------------------------------------
@@ -263,7 +354,14 @@ ipcMain.handle(
       if (reqPath === "/api/productregister/productos-eliminar" && method === "DELETE") {
         const { id } = body || {};
         if (!id) return { ok: false, error: "ID requerido" };
-        await prisma.productos.delete({ where: { id: Number(id) } });
+        try {
+          await prisma.productos.delete({ where: { id: Number(id) } });
+        } catch (e: any) {
+          if (e && e.code === "P2003") {
+            return { ok: false, error: "El producto tiene ventas, movimientos o presentaciones asociados y no puede eliminarse." };
+          }
+          throw e;
+        }
   return ok({ id });
       }
 
@@ -383,38 +481,11 @@ ipcMain.handle(
         }
       }
 
-      // INVENTARIO - ajustar stock ---------------------------------------
+      // INVENTARIO - ajustar stock (lógica compartida: shared/inventario.ts) -------
       if (reqPath === "/api/inventario/ajustar-stock" && method === "POST") {
         try {
-          const { producto_id, presentacion_id, cantidad, tipo, razon } = body || {};
-          if (!producto_id || !cantidad || !tipo) return { ok: false, error: 'Faltan campos requeridos' };
-
-          const qty = Number(cantidad);
-          if (isNaN(qty) || qty === 0) return { ok: false, error: 'Cantidad inválida' };
-
-          const producto = await prisma.productos.findUnique({ where: { id: Number(producto_id) } });
-          if (!producto) return { ok: false, error: 'Producto no encontrado' };
-
-          let nuevoStock = Number(producto.stock_actual || 0);
-          if (tipo === 'entrada') nuevoStock += qty;
-          else if (tipo === 'salida') nuevoStock -= qty;
-          else if (tipo === 'ajuste') nuevoStock = qty;
-
-          const stockValue = PrismaLib && PrismaLib.Decimal ? new PrismaLib.Decimal(nuevoStock) : Number(nuevoStock);
-          await prisma.productos.update({ where: { id: Number(producto_id) }, data: { stock_actual: stockValue } });
-
-          const movimiento = await prisma.inventario_movimientos.create({
-            data: {
-              producto_id: Number(producto_id),
-              presentacion_id: presentacion_id ? Number(presentacion_id) : null,
-              tipo_movimiento: tipo,
-              cantidad_base: qty,
-              comentario: razon || '',
-              fecha: new Date()
-            }
-          });
-
-          return ok({ message: 'Stock actualizado', movimiento });
+          const r = await ajustarStock(prisma, body);
+          return r.ok ? ok(r.data) : { ok: false, error: r.error };
         } catch (err) {
           console.error('Error ajustar stock IPC:', err);
           return { ok: false, error: 'Error al ajustar stock' };
@@ -424,20 +495,7 @@ ipcMain.handle(
       // SALES - productos (lista para ventas) -------------------------------
       if (reqPath === "/api/sales/productos" && method === "GET") {
         try {
-          const productos = await prisma.productos.findMany({
-            where: {
-              stock_actual: { gt: 0 },
-            },
-            include: {
-              categoria: true,
-              presentaciones: {
-                where: { activo: true },
-                orderBy: { es_default: 'desc' },
-              },
-            },
-            orderBy: { nombre: 'asc' },
-          });
-          return ok(productos);
+          return ok(await listarProductosVenta(prisma));
         } catch (err) {
           // Enhanced diagnostics: log DB path, basic connectivity probe and full stack
           try { console.error('Error fetching sales productos:', err); } catch (e) { /* ignore */ }
@@ -458,134 +516,165 @@ ipcMain.handle(
         }
       }
 
-      // SALES - crear venta ----------------------------------------------
+      // SALES - crear venta (lógica compartida: shared/ventas-crear.ts) ---------
       if (reqPath === "/api/sales" && method === "POST") {
         try {
-          const { usuario_id, metodo_pago, items, descuento_porcentaje } = body || {};
-          if (!usuario_id || !metodo_pago || !items || !Array.isArray(items) || items.length === 0) {
-            return { ok: false, error: 'Datos incompletos' };
-          }
-
-          // 1) Cargar todas las presentaciones involucradas en una sola consulta
-          const presentacionIds = Array.from(new Set(items.map((it: any) => Number(it.presentacion_id))));
-          const presentaciones = await prisma.presentaciones_producto.findMany({ where: { id: { in: presentacionIds } }, include: { producto: true } });
-          const presMap: Record<number, any> = {};
-          presentaciones.forEach((p: any) => (presMap[p.id] = p));
-
-          // Verificar que todas las presentaciones existan
-          for (const pid of presentacionIds) {
-            if (!presMap[pid]) return { ok: false, error: `Presentación ${pid} no encontrada` };
-          }
-
-          // 2) Calcular demanda agregada por producto en unidades base
-          const demandaPorProducto: Record<number, number> = {};
-          let subtotal = 0;
-          const detalleData: any[] = [];
-
-          for (const item of items) {
-            const pid = Number(item.presentacion_id);
-            const pres = presMap[pid];
-            const cantidadPresentacion = Number(item.cantidad) || 0;
-            const factorBase = Number(pres.factor_a_base) || 1;
-            const cantidadBase = factorBase * cantidadPresentacion;
-
-            // acumular demanda por producto
-            demandaPorProducto[pres.producto_id] = (demandaPorProducto[pres.producto_id] || 0) + cantidadBase;
-
-            const itemSubtotal = Number(pres.precio_unitario) * cantidadPresentacion;
-            subtotal += itemSubtotal;
-
-            detalleData.push({
-              producto_id: pres.producto_id,
-              presentacion_id: pid,
-              cantidad_presentacion: cantidadPresentacion,
-              precio_unitario: Number(pres.precio_unitario),
-              // store precio_compra at time of sale so historical reports remain accurate
-              precio_compra: Number((pres.producto && (pres.producto.precio_compra ?? pres.producto.precioCompra)) || 0),
-              subtotal: itemSubtotal,
-            });
-          }
-
-          // 3) Consultar stocks actuales de los productos afectados
-          const productIds = Object.keys(demandaPorProducto).map((s) => Number(s));
-          const productos = await prisma.productos.findMany({ where: { id: { in: productIds } } });
-          const prodMap: Record<number, any> = {};
-          productos.forEach((p: any) => (prodMap[p.id] = p));
-
-          // 4) Detectar insuficiencias
-          const insuficientes: Array<{ producto_id: number; nombre: string; disponible: number; requerido: number }> = [];
-          for (const prodId of productIds) {
-            const disponible = Number(prodMap[prodId]?.stock_actual || 0);
-            const requerido = Number(demandaPorProducto[prodId] || 0);
-            if (requerido > disponible) {
-              insuficientes.push({ producto_id: prodId, nombre: prodMap[prodId]?.nombre || 'Producto', disponible, requerido });
-            }
-          }
-
-          if (insuficientes.length > 0) {
-            return { ok: false, error: 'Stock insuficiente', details: insuficientes };
-          }
-
-          // 5) Todo ok: crear venta + detalle y actualizar stock + movimientos dentro de una transacción
-          const descuentoPorcentajeVal = descuento_porcentaje || 0;
-          const descuentoMonto = (subtotal * descuentoPorcentajeVal) / 100;
-          const total = subtotal - descuentoMonto;
-
-          const result = await prisma.$transaction(async (tx) => {
-            const createdVenta = await tx.ventas.create({
-              data: {
-                usuario_id: Number(usuario_id),
-                fecha: new Date(),
-                subtotal,
-                descuento_porcentaje: descuentoPorcentajeVal,
-                descuento_monto: descuentoMonto,
-                total,
-                metodo_pago,
-                detalle: { create: detalleData }
-              },
-              include: {
-                detalle: { include: { producto: true, presentacion: true } },
-                usuario: { select: { id: true, nombre: true, usuario: true } }
-              }
-            });
-
-            // actualizar stock por producto (decrementando la cantidad en base)
-            for (const prodId of productIds) {
-              const requerido = Number(demandaPorProducto[prodId] || 0);
-              if (requerido === 0) continue;
-              await tx.productos.update({ where: { id: prodId }, data: { stock_actual: { decrement: requerido } } });
-            }
-
-            // crear movimientos por cada detalle (por presentacion)
-            for (const d of detalleData) {
-              const pres = presMap[d.presentacion_id];
-              const cantidadBase = (Number(pres.factor_a_base) || 1) * Number(d.cantidad_presentacion || 0);
-              await tx.inventario_movimientos.create({ data: {
-                producto_id: d.producto_id,
-                presentacion_id: d.presentacion_id,
-                tipo_movimiento: 'salida',
-                cantidad_base: cantidadBase,
-                fecha: new Date(),
-                comentario: `Venta #${createdVenta.id}`
-              }});
-            }
-
-            return createdVenta;
-          });
-
-          const ventaConDescuento = { ...result, subtotal, descuento_porcentaje: descuentoPorcentajeVal, descuento_monto: descuentoMonto };
-          return ok(ventaConDescuento);
+          // Sin licencia y con la prueba vencida no se registran ventas; lo demás sigue disponible
+          const sinLicencia = motivoSinVentas();
+          if (sinLicencia) return { ok: false, error: sinLicencia };
+          const r = await crearVenta(prisma, body);
+          return r.ok ? ok(r.data) : { ok: false, error: r.error, ...(r.details ? { details: r.details } : {}) };
         } catch (err) {
           console.error('Error creating sale IPC:', err);
           return { ok: false, error: 'Error al crear la venta' };
         }
       }
 
+      // SALES - historial de ventas -------------------------------------
+      if (reqPath.startsWith("/api/sales/historial") && method === "GET") {
+        try {
+          const url = new URL(`http://x${rawPath}`);
+          const hoy = new Date();
+          const hoyStr = `${hoy.getFullYear()}-${String(hoy.getMonth() + 1).padStart(2, '0')}-${String(hoy.getDate()).padStart(2, '0')}`;
+          const start = url.searchParams.get('start') || hoyStr;
+          const end = url.searchParams.get('end') || start;
+          const parseLocal = (x: string) => { const [y, m, d] = x.split('-').map(Number); return new Date(y, m - 1, d, 0, 0, 0, 0); };
+          const sDate = parseLocal(start);
+          const eDate = parseLocal(end);
+          if (isNaN(sDate.getTime()) || isNaN(eDate.getTime())) return { ok: false, error: 'Fechas inválidas (YYYY-MM-DD)' };
+          if (eDate < sDate) return { ok: false, error: 'La fecha fin no puede ser anterior a la de inicio' };
+          const endExclusive = new Date(eDate.getFullYear(), eDate.getMonth(), eDate.getDate() + 1, 0, 0, 0, 0);
+
+          const where: any = { fecha: { gte: sDate, lt: endExclusive } };
+          const estado = url.searchParams.get('estado') || 'todas';
+          if (estado === 'completada' || estado === 'cancelada') where.estado = estado;
+
+          const ventas = await prisma.ventas.findMany({
+            where,
+            orderBy: { fecha: 'desc' },
+            take: 500,
+            include: {
+              usuario: { select: { id: true, nombre: true, usuario: true } },
+              detalle: { include: { producto: true, presentacion: true } },
+            },
+          });
+          const ids = Array.from(new Set(ventas.map((v: any) => v.cancelada_por).filter((x: any) => !!x)));
+          const us = ids.length ? await prisma.usuarios.findMany({ where: { id: { in: ids } }, select: { id: true, nombre: true } }) : [];
+          const nombres: Record<number, string> = {};
+          us.forEach((u: any) => (nombres[u.id] = u.nombre));
+          return ok(ventas.map((v: any) => ({ ...v, cancelada_por_nombre: v.cancelada_por ? nombres[v.cancelada_por] || null : null })));
+        } catch (err) {
+          console.error('Error historial ventas IPC:', err);
+          return { ok: false, error: 'Error al obtener el historial de ventas' };
+        }
+      }
+
+      // SALES - cancelar venta (total) ----------------------------------
+      if (reqPath === "/api/sales/cancelar" && method === "POST") {
+        try {
+          const r = await cancelarVenta(prisma, body);
+          return r.ok ? ok(r.data) : { ok: false, error: r.error };
+        } catch (err) {
+          console.error('Error cancelando venta IPC:', err);
+          return { ok: false, error: 'No se pudo cancelar la venta' };
+        }
+      }
+
+      // CAJA - turnos, retiros y corte ----------------------------------
+      if (reqPath === "/api/caja/turno" && method === "GET") {
+        try { const r = await cajaTurnoActual(prisma); return r.ok ? ok(r.data) : { ok: false, error: r.error }; }
+        catch (err) { console.error('caja turno:', err); return { ok: false, error: 'Error en la caja' }; }
+      }
+      if (reqPath === "/api/caja/abrir" && method === "POST") {
+        try { const r = await cajaAbrirTurno(prisma, body); return r.ok ? ok(r.data) : { ok: false, error: r.error }; }
+        catch (err) { console.error('caja abrir:', err); return { ok: false, error: 'No se pudo abrir el turno' }; }
+      }
+      if (reqPath === "/api/caja/retiro" && method === "POST") {
+        try { const r = await cajaRegistrarRetiro(prisma, body); return r.ok ? ok(r.data) : { ok: false, error: r.error }; }
+        catch (err) { console.error('caja retiro:', err); return { ok: false, error: 'No se pudo registrar el retiro' }; }
+      }
+      if (reqPath === "/api/caja/cerrar" && method === "POST") {
+        try { const r = await cajaCerrarTurno(prisma, body); return r.ok ? ok(r.data) : { ok: false, error: r.error }; }
+        catch (err) { console.error('caja cerrar:', err); return { ok: false, error: 'No se pudo cerrar el turno' }; }
+      }
+      if (reqPath.startsWith("/api/caja/historial") && method === "GET") {
+        try {
+          const url = new URL(`http://x${rawPath}`);
+          const r = await cajaHistorial(prisma, { usuario_id: url.searchParams.get('usuario_id'), start: url.searchParams.get('start'), end: url.searchParams.get('end') });
+          return r.ok ? ok(r.data) : { ok: false, error: r.error };
+        } catch (err) { console.error('caja historial:', err); return { ok: false, error: 'Error al obtener el historial de cortes' }; }
+      }
+
       // ALTA PRODUCTOS (helpers) -------------------------------------------
+      // Producto + presentaciones (+ inventario inicial) en una sola transacción (asistente de alta)
+      if (reqPath === "/api/productregister/producto-completo" && method === "POST") {
+        const UNIDADES = ["kg", "bulto", "pieza"];
+        const producto = (body && body.producto) || {};
+        const presentaciones = (body && body.presentaciones) || [];
+        const nombre = String(producto.nombre ?? "").trim();
+        const descripcion = String(producto.descripcion ?? "").trim();
+        const categoria_id = Number(producto.categoria_id);
+        const unidad_base = String(producto.unidad_base ?? "");
+        const stock_actual = Number(producto.stock_actual ?? 0);
+        const stock_minimo = Number(producto.stock_minimo ?? 0);
+        const precio_compra = Number(producto.precio_compra ?? 0);
+        const codigo_barras = producto.codigo_barras ? String(producto.codigo_barras).trim() : null;
+
+        if (!nombre) return { ok: false, error: "El nombre del producto es obligatorio" };
+        if (!categoria_id) return { ok: false, error: "Selecciona una categoría" };
+        if (!UNIDADES.includes(unidad_base)) return { ok: false, error: "Unidad base inválida" };
+        if (!Number.isFinite(stock_actual) || stock_actual < 0) return { ok: false, error: "El stock inicial no puede ser negativo" };
+        if (!Number.isFinite(stock_minimo) || stock_minimo < 0) return { ok: false, error: "El stock mínimo no puede ser negativo" };
+        if (!Number.isFinite(precio_compra) || precio_compra < 0) return { ok: false, error: "El costo de compra no puede ser negativo" };
+        if (!Array.isArray(presentaciones) || presentaciones.length === 0) return { ok: false, error: "Agrega al menos una presentación de venta" };
+
+        const pres: any[] = [];
+        for (let i = 0; i < presentaciones.length; i++) {
+          const p = presentaciones[i] || {};
+          const n = `Presentación ${i + 1}`;
+          const pn = String(p.nombre ?? "").trim();
+          const unidad = String(p.unidad ?? "");
+          const factor = Number(p.factor_a_base);
+          const precio = Number(p.precio_unitario);
+          if (!pn) return { ok: false, error: `${n}: escribe un nombre` };
+          if (!UNIDADES.includes(unidad)) return { ok: false, error: `${n}: unidad inválida` };
+          if (!(factor > 0)) return { ok: false, error: `${n}: "equivale a" debe ser mayor que 0` };
+          if (!(precio >= 0)) return { ok: false, error: `${n}: el precio no puede ser negativo` };
+          pres.push({ nombre: pn, unidad, factor_a_base: factor, precio_unitario: precio, codigo_barras: p.codigo_barras ? String(p.codigo_barras).trim() : null, es_default: Boolean(p.es_default), activo: true });
+        }
+        const idxDefault = Math.max(0, pres.findIndex((p) => p.es_default));
+        pres.forEach((p, i) => (p.es_default = i === idxDefault));
+
+        const codigos = [codigo_barras, ...pres.map((p) => p.codigo_barras)].filter(Boolean) as string[];
+        if (new Set(codigos).size !== codigos.length) return { ok: false, error: "Hay códigos de barras repetidos en el formulario" };
+
+        try {
+          const creado = await prisma.$transaction(async (tx: any) => {
+            const prod = await tx.productos.create({
+              data: { nombre, descripcion, categoria_id, unidad_base, stock_actual, stock_minimo, precio_compra, codigo_barras },
+            });
+            await tx.presentaciones_producto.createMany({ data: pres.map((p) => ({ ...p, producto_id: prod.id })) });
+            if (stock_actual > 0) {
+              await tx.inventario_movimientos.create({
+                data: { producto_id: prod.id, tipo_movimiento: "entrada", cantidad_base: stock_actual, fecha: new Date(), comentario: "Inventario inicial" },
+              });
+            }
+            return prod;
+          });
+          return ok({ id: creado.id, presentaciones: pres.length });
+        } catch (e: any) {
+          console.error("producto-completo error:", e);
+          if (e && e.code === "P2002") return { ok: false, error: "Un código de barras ya existe en otro producto o presentación" };
+          return { ok: false, error: "No se pudo guardar el producto" };
+        }
+      }
+
       if (reqPath === "/api/alta-productos/categorias-alta" && method === "POST") {
         const { nombre, descripcion } = body || {};
-        if (!nombre) return { ok: false, error: "Nombre requerido" };
-        const cat = await prisma.categorias.create({ data: { nombre, descripcion: descripcion || "" } });
+        if (!nombre || !String(nombre).trim()) return { ok: false, error: "Nombre requerido" };
+        const existente = await prisma.categorias.findFirst({ where: { nombre: String(nombre).trim() } });
+        if (existente) return { ok: false, error: "Ya existe una categoría con ese nombre" };
+        const cat = await prisma.categorias.create({ data: { nombre: String(nombre).trim(), descripcion: descripcion || "" } });
   return ok({ id: cat.id, nombre: cat.nombre });
       }
 
@@ -603,10 +692,48 @@ ipcMain.handle(
       }
 
       if (reqPath === "/api/alta-productos/presentaciones" && method === "POST") {
-        const payload = Array.isArray(body) ? body : [];
+        const payload = Array.isArray(body) ? body : body && typeof body === "object" && Object.keys(body).length ? [body] : [];
         if (!payload.length) return { ok: false, error: "Datos inválidos" };
-        const created = await prisma.presentaciones_producto.createMany({ data: payload });
-  return ok(created);
+
+        const normalizados: any[] = [];
+        for (let i = 0; i < payload.length; i++) {
+          const p: any = payload[i] || {};
+          const producto_id = Number(p.producto_id);
+          const nombre = String(p.nombre ?? "").trim();
+          const unidad = String(p.unidad ?? "").trim();
+          const factor = Number(p.factor_a_base);
+          const precio = Number(p.precio_unitario);
+          if (!producto_id) return { ok: false, error: `[#${i + 1}] producto_id es obligatorio` };
+          if (!nombre) return { ok: false, error: `[#${i + 1}] nombre es obligatorio` };
+          if (!["kg", "bulto", "pieza"].includes(unidad)) return { ok: false, error: `[#${i + 1}] unidad inválida` };
+          if (!(factor > 0)) return { ok: false, error: `[#${i + 1}] factor_a_base debe ser > 0` };
+          if (!(precio >= 0)) return { ok: false, error: `[#${i + 1}] precio_unitario debe ser >= 0` };
+          normalizados.push({
+            producto_id,
+            nombre,
+            unidad,
+            factor_a_base: factor,
+            precio_unitario: precio,
+            codigo_barras: p.codigo_barras ? String(p.codigo_barras).trim() : null,
+            es_default: Boolean(p.es_default),
+            activo: p.activo === undefined ? true : Boolean(p.activo),
+          });
+        }
+
+        try {
+          const created = await prisma.$transaction(async (tx: any) => {
+            // Un solo default por producto: si la tanda trae uno, limpia los previos
+            const conDefault = Array.from(new Set(normalizados.filter((n) => n.es_default).map((n) => n.producto_id)));
+            for (const pid of conDefault) {
+              await tx.presentaciones_producto.updateMany({ where: { producto_id: pid, es_default: true }, data: { es_default: false } });
+            }
+            return tx.presentaciones_producto.createMany({ data: normalizados });
+          });
+          return ok(created);
+        } catch (e: any) {
+          if (e && e.code === "P2002") return { ok: false, error: "Código de barras duplicado" };
+          throw e;
+        }
       }
 
       // CONFIGURACIÓN ------------------------------------------------------
@@ -645,111 +772,14 @@ ipcMain.handle(
           const todayEnd = new Date();
           todayEnd.setHours(23, 59, 59, 999);
 
-          // Obtener ventas del día con sus detalles
           const ventas = await prisma.ventas.findMany({
-            where: { fecha: { gte: todayStart, lte: todayEnd } },
-            include: { 
-              detalle: { 
-                include: { producto: true, presentacion: true } 
-              } 
-            },
+            where: { fecha: { gte: todayStart, lte: todayEnd }, estado: 'completada' },
+            include: { detalle: { include: { producto: true, presentacion: true } } },
           });
-
-          // Agregar información de descuentos por producto
-          const agrupado: Record<string, { 
-            productoId: number; 
-            nombre: string; 
-            cantidad: number; 
-            precioVenta: number; // precio antes de descuento
-            descuentoPorcentaje: number; // descuento promedio ponderado
-            precioFinal: number; // precio después de descuento
-            costo: number; 
-            ganancia: number;
-            margenPorcentaje: number;
-          }> = {};
-
-          let totalSinDescuento = 0;
-          let totalConDescuento = 0;
-
-          ventas.forEach((venta: any) => {
-            const ventaSubtotal = Number(venta.subtotal || 0);
-            const ventaDescuentoPct = Number(venta.descuento_porcentaje || 0);
-            const ventaTotal = Number(venta.total || 0);
-
-            totalSinDescuento += ventaSubtotal;
-            totalConDescuento += ventaTotal;
-
-            venta.detalle.forEach((d: any) => {
-              try {
-                const pid = d.producto_id;
-                const key = String(pid);
-                const cantidadPresentacion = Number(d.cantidad_presentacion || 0);
-                const subtotalDetalle = Number(d.subtotal || 0);
-                
-                // Calcular el precio de venta unitario antes de descuento
-                const precioVentaUnitario = cantidadPresentacion > 0 ? subtotalDetalle / cantidadPresentacion : 0;
-                
-                // Calcular descuento aplicado a este detalle (proporcional)
-                const descuentoDetalle = ventaDescuentoPct > 0 ? (subtotalDetalle * ventaDescuentoPct) / 100 : 0;
-                const totalFinalDetalle = subtotalDetalle - descuentoDetalle;
-                const precioFinalUnitario = cantidadPresentacion > 0 ? totalFinalDetalle / cantidadPresentacion : 0;
-
-                // Costo
-                const factorBase = Number(d.presentacion?.factor_a_base ?? 1);
-                const cantidadBase = factorBase * cantidadPresentacion;
-                const precioCompra = Number((d.precio_compra ?? (d.producto as any)?.precio_compra) ?? 0);
-                const costoTotal = cantidadBase * precioCompra;
-
-                if (!agrupado[key]) {
-                  agrupado[key] = { 
-                    productoId: pid, 
-                    nombre: d.producto?.nombre || 'Producto', 
-                    cantidad: 0, 
-                    precioVenta: 0,
-                    descuentoPorcentaje: 0,
-                    precioFinal: 0,
-                    costo: 0, 
-                    ganancia: 0,
-                    margenPorcentaje: 0
-                  };
-                }
-
-                const item = agrupado[key];
-                
-                // Promedios ponderados
-                const nuevaCantidad = item.cantidad + cantidadPresentacion;
-                item.precioVenta = ((item.precioVenta * item.cantidad) + (precioVentaUnitario * cantidadPresentacion)) / nuevaCantidad;
-                item.precioFinal = ((item.precioFinal * item.cantidad) + (precioFinalUnitario * cantidadPresentacion)) / nuevaCantidad;
-                item.cantidad = nuevaCantidad;
-                item.costo += costoTotal;
-                
-                // Calcular descuento promedio ponderado
-                if (item.precioVenta > 0) {
-                  item.descuentoPorcentaje = ((item.precioVenta - item.precioFinal) / item.precioVenta) * 100;
-                }
-                
-                item.ganancia = (item.precioFinal * item.cantidad) - item.costo;
-                item.margenPorcentaje = item.precioFinal > 0 ? (item.ganancia / (item.precioFinal * item.cantidad)) * 100 : 0;
-              } catch (e) {
-                console.error('Error procesando detalle_venta (ventas-dia) id=', (d && d.id) || null, e);
-              }
-            });
-          });
-
-          const filas = Object.values(agrupado);
-          const diferenciaDinero = totalSinDescuento - totalConDescuento;
-          const perdidaMargenPorcentaje = totalSinDescuento > 0 ? (diferenciaDinero / totalSinDescuento) * 100 : 0;
-
-          return ok({ 
-            fecha: new Date(), 
-            filas,
-            resumenDescuentos: {
-              totalSinDescuento,
-              totalConDescuento,
-              diferenciaDinero,
-              perdidaMargenPorcentaje
-            }
-          });
+          const r = agruparVentas(ventas);
+          const canc = await prisma.ventas.aggregate({ where: { fecha: { gte: todayStart, lte: todayEnd }, estado: 'cancelada' }, _count: true, _sum: { total: true } });
+          const cancelaciones = { n: canc._count, total: Number(canc._sum.total || 0) };
+          return ok({ fecha: new Date(), filas: r.byProduct, resumenDescuentos: r.resumenDescuentos, numVentas: r.numVentas, porMetodoPago: r.porMetodoPago, cancelaciones });
         } catch (err) {
           console.error('Error en ventas-dia:', err);
           return { ok: false, error: 'Error al obtener reporte de ventas del día' };
@@ -759,7 +789,6 @@ ipcMain.handle(
       // REPORTES - ventas historico -------------------------------------
       if (reqPath.startsWith("/api/reportes/ventas-historico") && method === "GET") {
         try {
-          // parse query params from raw path (may include ?start=...&end=...)
           const url = new URL(`http://x${rawPath}`);
           const start = url.searchParams.get('start');
           const end = url.searchParams.get('end');
@@ -769,135 +798,31 @@ ipcMain.handle(
             const [y, m, d] = dStr.split('-').map(Number);
             return new Date(y, (m - 1), d, 0, 0, 0, 0);
           };
-          const nextDayLocal = (date: Date) => {
-            return new Date(date.getFullYear(), date.getMonth(), date.getDate() + 1, 0, 0, 0, 0);
-          };
-
           const startDate = parseLocalDate(start);
           const endDate = parseLocalDate(end);
-          const endExclusive = nextDayLocal(endDate);
+          if (isNaN(startDate.getTime()) || isNaN(endDate.getTime())) return { ok: false, error: 'Fechas inválidas (YYYY-MM-DD)' };
+          if (endDate < startDate) return { ok: false, error: 'La fecha fin no puede ser anterior a la de inicio' };
+          const endExclusive = new Date(endDate.getFullYear(), endDate.getMonth(), endDate.getDate() + 1, 0, 0, 0, 0);
 
-          // Obtener ventas del período con sus detalles
           const ventas = await prisma.ventas.findMany({
-            where: { fecha: { gte: startDate, lt: endExclusive } },
-            include: { 
-              detalle: { 
-                include: { producto: true, presentacion: true } 
-              } 
-            },
+            where: { fecha: { gte: startDate, lt: endExclusive }, estado: 'completada' },
+            include: { detalle: { include: { producto: true, presentacion: true } } },
           });
+          const r = agruparVentas(ventas);
+          r.byProduct.sort((x, y) => (y.precioFinal * y.cantidad) - (x.precioFinal * x.cantidad));
+          const canc = await prisma.ventas.aggregate({ where: { fecha: { gte: startDate, lt: endExclusive }, estado: 'cancelada' }, _count: true, _sum: { total: true } });
+          const cancelaciones = { n: canc._count, total: Number(canc._sum.total || 0) };
 
-          const byDayMap: Record<string, { fecha: string; cantidad: number; totalSinDescuento: number; totalConDescuento: number }> = {};
-          const byProductMap: Record<string, { 
-            productoId: number; 
-            nombre: string; 
-            cantidad: number; 
-            precioVenta: number;
-            descuentoPorcentaje: number;
-            precioFinal: number;
-            costo: number; 
-            ganancia: number;
-            margenPorcentaje: number;
-          }> = {};
-
-          let totalSinDescuento = 0;
-          let totalConDescuento = 0;
-
-          for (const venta of ventas) {
-            try {
-              const ventaSubtotal = Number(venta.subtotal || 0);
-              const ventaDescuentoPct = Number(venta.descuento_porcentaje || 0);
-              const ventaTotal = Number(venta.total || 0);
-
-              totalSinDescuento += ventaSubtotal;
-              totalConDescuento += ventaTotal;
-
-              // Agrupar por día
-              const vf = new Date(venta.fecha);
-              const dayKey = `${vf.getFullYear()}-${String(vf.getMonth() + 1).padStart(2,'0')}-${String(vf.getDate()).padStart(2,'0')}`;
-              if (!byDayMap[dayKey]) {
-                byDayMap[dayKey] = { fecha: dayKey, cantidad: 0, totalSinDescuento: 0, totalConDescuento: 0 };
-              }
-
-              venta.detalle.forEach((d: any) => {
-                const cantidadPresentacion = Number(d.cantidad_presentacion || 0);
-                const subtotalDetalle = Number(d.subtotal || 0);
-                
-                byDayMap[dayKey].cantidad += cantidadPresentacion;
-                byDayMap[dayKey].totalSinDescuento += subtotalDetalle;
-                byDayMap[dayKey].totalConDescuento += subtotalDetalle * (1 - ventaDescuentoPct / 100);
-
-                // Agrupar por producto
-                const pid = d.producto_id;
-                const nombre = d.producto?.nombre || 'Producto';
-                const pkey = String(pid);
-
-                if (!byProductMap[pkey]) {
-                  byProductMap[pkey] = { 
-                    productoId: pid, 
-                    nombre, 
-                    cantidad: 0, 
-                    precioVenta: 0,
-                    descuentoPorcentaje: 0,
-                    precioFinal: 0,
-                    costo: 0, 
-                    ganancia: 0,
-                    margenPorcentaje: 0
-                  };
-                }
-
-                const item = byProductMap[pkey];
-                
-                // Calcular precios
-                const precioVentaUnitario = cantidadPresentacion > 0 ? subtotalDetalle / cantidadPresentacion : 0;
-                const descuentoDetalle = ventaDescuentoPct > 0 ? (subtotalDetalle * ventaDescuentoPct) / 100 : 0;
-                const totalFinalDetalle = subtotalDetalle - descuentoDetalle;
-                const precioFinalUnitario = cantidadPresentacion > 0 ? totalFinalDetalle / cantidadPresentacion : 0;
-
-                // Costo
-                const factorBase = Number(d.presentacion?.factor_a_base ?? 1);
-                const cantidadBase = factorBase * cantidadPresentacion;
-                const precioCompra = Number((d.precio_compra ?? (d.producto as any)?.precio_compra) ?? 0);
-                const costoTotal = cantidadBase * precioCompra;
-
-                // Promedios ponderados
-                const nuevaCantidad = item.cantidad + cantidadPresentacion;
-                if (nuevaCantidad > 0) {
-                  item.precioVenta = ((item.precioVenta * item.cantidad) + (precioVentaUnitario * cantidadPresentacion)) / nuevaCantidad;
-                  item.precioFinal = ((item.precioFinal * item.cantidad) + (precioFinalUnitario * cantidadPresentacion)) / nuevaCantidad;
-                }
-                item.cantidad = nuevaCantidad;
-                item.costo += costoTotal;
-                
-                // Calcular descuento promedio ponderado
-                if (item.precioVenta > 0) {
-                  item.descuentoPorcentaje = ((item.precioVenta - item.precioFinal) / item.precioVenta) * 100;
-                }
-                
-                item.ganancia = (item.precioFinal * item.cantidad) - item.costo;
-                item.margenPorcentaje = item.precioFinal > 0 ? (item.ganancia / (item.precioFinal * item.cantidad)) * 100 : 0;
-              });
-            } catch (e) {
-              console.error('Error procesando venta (ventas-historico) id=', (venta && venta.id) || null, e);
-            }
-          }
-
-          const diferenciaDinero = totalSinDescuento - totalConDescuento;
-          const perdidaMargenPorcentaje = totalSinDescuento > 0 ? (diferenciaDinero / totalSinDescuento) * 100 : 0;
-
-          const result = {
+          return ok({
             start: startDate.toISOString(),
             end: new Date(endDate.getFullYear(), endDate.getMonth(), endDate.getDate(), 23, 59, 59, 999).toISOString(),
-            byDay: Object.values(byDayMap).sort((a,b)=>a.fecha.localeCompare(b.fecha)),
-            byProduct: Object.values(byProductMap).sort((a,b)=>(b.precioFinal * b.cantidad) - (a.precioFinal * a.cantidad)),
-            resumenDescuentos: {
-              totalSinDescuento,
-              totalConDescuento,
-              diferenciaDinero,
-              perdidaMargenPorcentaje
-            }
-          };
-          return ok(result);
+            byDay: r.byDay,
+            byProduct: r.byProduct,
+            resumenDescuentos: r.resumenDescuentos,
+            numVentas: r.numVentas,
+            porMetodoPago: r.porMetodoPago,
+            cancelaciones,
+          });
         } catch (err) {
           console.error('Error ventas-historico IPC:', err);
           return { ok: false, error: 'Error al obtener reporte histórico' };
@@ -1047,43 +972,50 @@ let dbPath = "";
 let prisma: PrismaClientType | null = null;
 let PrismaLib: any = null;
 
+// Carga el runtime de @prisma/client en tiempo de ejecución (sin que webpack lo empaquete).
+// Si la app está dentro de un asar, cae a la copia desempaquetada (app.asar.unpacked).
+function loadPrismaRuntime(): typeof import("@prisma/client") {
+  // Important: require at runtime to avoid webpack bundling
+  // Try normal require first; if the app is packaged inside an asar the
+  // @prisma/client runtime may be unpacked to app.asar.unpacked and Node's
+  // resolver can't load some files from inside the asar. Fall back to the
+  // unpacked path when available.
+  // eslint-disable-next-line @typescript-eslint/no-implied-eval
+  const runtimeRequire = (eval("require") as NodeRequire);
+  let runtime: typeof import("@prisma/client");
+  try {
+    runtime = runtimeRequire("@prisma/client");
+  } catch (err) {
+    // Attempt to require from the unpacked asar path: resourcesPath/app.asar.unpacked/node_modules/@prisma/client
+    try {
+      const unpackedPath = path.join(process.resourcesPath, "app.asar.unpacked", "node_modules", "@prisma", "client");
+      if (fs.existsSync(unpackedPath)) {
+        runtime = runtimeRequire(unpackedPath) as typeof import("@prisma/client");
+      } else {
+        // Some builders place unpacked modules directly under resourcesPath/node_modules
+        const altPath = path.join(process.resourcesPath, "node_modules", "@prisma", "client");
+        if (fs.existsSync(altPath)) {
+          runtime = runtimeRequire(altPath) as typeof import("@prisma/client");
+        } else {
+          throw err;
+        }
+      }
+    } catch (err2) {
+      console.error("Failed to require @prisma/client at runtime:", err2);
+      throw err2;
+    }
+  }
+  return runtime;
+}
+
 function getPrisma(): PrismaClientType {
   if (!prisma) {
     if (!dbPath) {
       throw new Error("DATABASE_URL no inicializada: dbPath vacío");
     }
     // Asegura que Prisma apunte a la DB del usuario
-    process.env.DATABASE_URL = `file:${dbPath.replace(/\\\\/g, "/")}`;
-    // Important: require at runtime to avoid webpack bundling
-    // Try normal require first; if the app is packaged inside an asar the
-    // @prisma/client runtime may be unpacked to app.asar.unpacked and Node's
-    // resolver can't load some files from inside the asar. Fall back to the
-    // unpacked path when available.
-    // eslint-disable-next-line @typescript-eslint/no-implied-eval
-    const runtimeRequire = (eval("require") as NodeRequire);
-    let runtime: typeof import("@prisma/client");
-    try {
-      runtime = runtimeRequire("@prisma/client");
-    } catch (err) {
-      // Attempt to require from the unpacked asar path: resourcesPath/app.asar.unpacked/node_modules/@prisma/client
-      try {
-        const unpackedPath = path.join(process.resourcesPath, "app.asar.unpacked", "node_modules", "@prisma", "client");
-        if (fs.existsSync(unpackedPath)) {
-          runtime = runtimeRequire(unpackedPath) as typeof import("@prisma/client");
-        } else {
-          // Some builders place unpacked modules directly under resourcesPath/node_modules
-          const altPath = path.join(process.resourcesPath, "node_modules", "@prisma", "client");
-          if (fs.existsSync(altPath)) {
-            runtime = runtimeRequire(altPath) as typeof import("@prisma/client");
-          } else {
-            throw err;
-          }
-        }
-      } catch (err2) {
-        console.error("Failed to require @prisma/client at runtime:", err2);
-        throw err2;
-      }
-    }
+    process.env.DATABASE_URL = `file:${dbPath.replace(/\\/g, "/")}`;
+    const runtime = loadPrismaRuntime();
     PrismaLib = runtime.Prisma;
     prisma = new runtime.PrismaClient();
   }
@@ -1109,62 +1041,56 @@ function getPrisma(): PrismaClientType {
     fs.mkdirSync(dbFolder, { recursive: true });
   }
 
-  // Ruta de la DB semilla:
-  // - En dev: el archivo del repo (main/db/jabem.dev.db)
-  // - En prod: el que empaquetamos con extraResources (process.resourcesPath/db-seed/jabem.dev.db)
-  const seedDbPath = isProd
-    ? path.join(process.resourcesPath, "db-seed", "jabem.dev.db")
-    : path.join(__dirname, "../db/jabem.dev.db");
-
-  // Primera ejecución: copiar semilla si no existe la DB del usuario
-  // Helper: try to apply SQL migration files (if present) to the target DB using Prisma
-  async function applyMigrationSqlFilesIfPresent(targetDbPath: string) {
-    try {
-      const migrationsFolders = [] as string[];
-      // In production we expect migrations bundled under resourcesPath/migrations
-      const prodMigrationsPath = path.join(process.resourcesPath, 'migrations');
-      if (fs.existsSync(prodMigrationsPath)) migrationsFolders.push(prodMigrationsPath);
-      // In development use the repo migrations folder
-      const devMigrationsPath = path.join(__dirname, '..', 'db', 'migrations');
-      if (fs.existsSync(devMigrationsPath)) migrationsFolders.push(devMigrationsPath);
-
-      if (migrationsFolders.length === 0) return;
-
-      // Use a lightweight runtime Prisma client pointed at the target DB to execute SQL files
-      process.env.DATABASE_URL = `file:${targetDbPath.replace(/\\/g, '/')}`;
-      const runtimeRequire = (eval('require') as NodeRequire);
-      let runtime: typeof import('@prisma/client');
+  // Recursos empaquetados vs. desarrollo:
+  //  - Empaquetado: electron-builder copia main/db/... a process.resourcesPath (extraResources):
+  //      resources/db-seed/jabem.dev.db  y  resources/db/migrations
+  //  - Desarrollo: app.getAppPath() es la raíz del proyecto (el código compilado vive en <raíz>/app),
+  //      así que los recursos están en <raíz>/main/db/...
+  const primeroQueExista = (candidatos: string[], esCarpeta: boolean): string | null => {
+    for (const c of candidatos) {
       try {
-        runtime = runtimeRequire('@prisma/client');
-      } catch (err) {
-        // If runtime client not available, skip migrations (will fallback to schema fixes)
-        console.warn('Prisma client not available to run SQL migrations at startup, skipping automatic SQL migration runner.');
+        const st = fs.statSync(c);
+        if (esCarpeta ? st.isDirectory() : st.isFile()) return c;
+      } catch (e) { /* no existe: siguiente */ }
+    }
+    return null;
+  };
+  const recursos = process.resourcesPath ? [process.resourcesPath] : [];
+  const seedCandidatos = [
+    ...recursos.map((r) => path.join(r, "db-seed", "jabem.dev.db")),
+    path.join(app.getAppPath(), "main", "db", "jabem.dev.db"),
+    path.join(__dirname, "..", "main", "db", "jabem.dev.db"),
+    path.join(__dirname, "..", "db", "jabem.dev.db"), // ruta anterior (compatibilidad)
+  ];
+  const migracionesCandidatas = [
+    ...recursos.map((r) => path.join(r, "db", "migrations")),
+    path.join(app.getAppPath(), "main", "db", "migrations"),
+    path.join(__dirname, "..", "main", "db", "migrations"),
+    path.join(__dirname, "..", "db", "migrations"), // ruta anterior (compatibilidad)
+  ];
+  const seedDbPath = primeroQueExista(seedCandidatos, false) || seedCandidatos[0];
+  const migrationsDir = primeroQueExista(migracionesCandidatas, true);
+
+  // Aplica las migraciones SQL que falten (ver main/helpers/migrations.ts). Nunca detiene el arranque:
+  // si algo falla quedan los parches de esquema de más abajo.
+  async function migrar(esPrimeraVez: boolean) {
+    try {
+      if (!migrationsDir) {
+        console.warn("⚠️ Carpeta de migraciones no encontrada en:", migracionesCandidatas.join(" | "));
         return;
       }
-      const tmpPrisma = new runtime.PrismaClient();
-
-      for (const folder of migrationsFolders) {
-        try {
-          const files = fs.readdirSync(folder).filter(f => f.endsWith('.sql')).sort();
-          for (const f of files) {
-            const sql = fs.readFileSync(path.join(folder, f), 'utf8');
-            if (!sql || !sql.trim()) continue;
-            console.log('🔁 Applying migration SQL file:', path.join(folder, f));
-            try {
-              // Execute the SQL in a single statement; SQLite supports multiple statements in a call
-              await tmpPrisma.$executeRawUnsafe(sql);
-            } catch (e) {
-              console.error('Error applying migration file', f, e);
-            }
-          }
-        } catch (e) {
-          console.error('Error reading migration folder', folder, e);
-        }
+      const r = await aplicarMigracionesPendientes({
+        PrismaClient: loadPrismaRuntime().PrismaClient,
+        dbPath,
+        migrationsDir,
+        esPrimeraVez,
+        log: console,
+      });
+      if (r.aplicadas.length) {
+        console.log("✅ Migraciones aplicadas:", r.aplicadas.join(", "), r.respaldo ? "(respaldo: " + r.respaldo + ")" : "");
       }
-
-      await tmpPrisma.$disconnect();
     } catch (e) {
-      console.error('applyMigrationSqlFilesIfPresent error:', e);
+      console.error("Error aplicando migraciones (se usan los parches de esquema):", e);
     }
   }
 
@@ -1222,32 +1148,17 @@ function getPrisma(): PrismaClientType {
         }
 
         const categoriasCount = await tmpPrisma.categorias.count();
-        let categoriaId = undefined as number | undefined;
         if (categoriasCount === 0) {
           const cat = await tmpPrisma.categorias.create({ data: { nombre: 'General', descripcion: 'Categoría por defecto' } });
-          categoriaId = cat.id;
           console.log('🌱 Seed: categoria creada', cat.id);
-        } else {
-          const existCat = await tmpPrisma.categorias.findFirst();
-          categoriaId = existCat ? existCat.id : undefined;
-        }
-
-        const productosCount = await tmpPrisma.productos.count();
-        if (productosCount === 0) {
-          console.log('🌱 Seed: creando producto de ejemplo con presentacion');
-          const prod = await tmpPrisma.productos.create({ data: {
-            nombre: 'Producto de ejemplo', descripcion: 'Producto generado automáticamente', categoria_id: Number(categoriaId || 1), unidad_base: 'pieza', stock_actual: 100, stock_minimo: 0, precio_compra: 0, codigo_barras: null
-          }});
-          await tmpPrisma.presentaciones_producto.create({ data: {
-            producto_id: prod.id, nombre: 'Unidad', unidad: 'pieza', factor_a_base: 1, precio_unitario: 1, codigo_barras: null, activo: true, es_default: true
-          }});
         }
 
         const usuariosCount = await tmpPrisma.usuarios.count();
         if (usuariosCount === 0) {
           console.log('🌱 Seed: creando usuario admin por defecto');
-          const pwHash = await bcrypt.hash('admin', 10);
-          await tmpPrisma.usuarios.create({ data: { nombre: 'Administrador', usuario: 'admin', password_hash: pwHash, rol: 'admin', activo: true } });
+          const pwHash = await bcrypt.hash('admin123', 10);
+          // Clave inicial temporal: el sistema obliga a cambiarla en el primer inicio de sesión
+          await tmpPrisma.usuarios.create({ data: { nombre: 'Administrador', usuario: 'admin', password_hash: pwHash, rol: 'admin', activo: true, debe_cambiar_password: true } });
         }
       } catch (e) {
         console.error('Error running inline seed operations:', e);
@@ -1268,7 +1179,7 @@ function getPrisma(): PrismaClientType {
         console.log('✅ Base de datos inicial copiada a:', dbPath);
 
         // After copying the seed DB, attempt to apply any bundled migration SQL files
-        await applyMigrationSqlFilesIfPresent(dbPath);
+        await migrar(true);
 
   // After migrations, attempt to run JS seeder (if present) to ensure data consistency
   await runSeederIfPresent(dbPath);
@@ -1280,6 +1191,9 @@ function getPrisma(): PrismaClientType {
     } catch (err) {
       console.error('❌ Error al copiar base de datos inicial:', err);
     }
+  } else {
+    // Base existente (instalación anterior): aplica las migraciones nuevas, con respaldo previo
+    await migrar(false);
   }
 
   console.log("📦 Ruta activa de base de datos:", dbPath);
@@ -1311,6 +1225,53 @@ function getPrisma(): PrismaClientType {
       } catch (e2) {
         console.error('Error comprobando/actualizando Detalle_venta.precio_compra:', e2);
       }
+      // Cancelación de ventas: columnas nuevas en Ventas
+      try {
+        const ventasCols: any[] = await prismaRuntime.$queryRaw`PRAGMA table_info('Ventas')` as any[];
+        const tiene = (n: string) => Array.isArray(ventasCols) && ventasCols.some((c: any) => String(c.name).toLowerCase() === n);
+        const altas: Array<[string, string]> = [
+          ['estado', "ALTER TABLE Ventas ADD COLUMN estado TEXT NOT NULL DEFAULT 'completada'"],
+          ['cancelada_en', 'ALTER TABLE Ventas ADD COLUMN cancelada_en DATETIME'],
+          ['cancelada_por', 'ALTER TABLE Ventas ADD COLUMN cancelada_por INTEGER'],
+          ['motivo_cancelacion', 'ALTER TABLE Ventas ADD COLUMN motivo_cancelacion TEXT'],
+        ];
+        for (const [col, sql] of altas) {
+          if (!tiene(col)) {
+            console.log('🔧 Agregando columna Ventas.' + col + '...');
+            await prismaRuntime.$executeRawUnsafe(sql);
+          }
+        }
+      } catch (e3) {
+        console.error('Error comprobando/actualizando columnas de cancelación en Ventas:', e3);
+      }
+      // Contraseña temporal: columna nueva en Usuarios
+      try {
+        const usrCols: any[] = await prismaRuntime.$queryRaw`PRAGMA table_info('Usuarios')` as any[];
+        if (!usrCols.some((c: any) => String(c.name).toLowerCase() === 'debe_cambiar_password')) {
+          console.log('🔧 Agregando columna Usuarios.debe_cambiar_password...');
+          await prismaRuntime.$executeRawUnsafe('ALTER TABLE Usuarios ADD COLUMN debe_cambiar_password BOOLEAN NOT NULL DEFAULT false');
+        }
+      } catch (e5) {
+        console.error('Error comprobando/actualizando Usuarios.debe_cambiar_password:', e5);
+      }
+      // Caja: tablas de turnos y retiros
+      try {
+        const tablas: any[] = await prismaRuntime.$queryRaw`SELECT name FROM sqlite_master WHERE type='table' AND name IN ('Turnos','Retiros_caja')` as any[];
+        const existentes = new Set((tablas || []).map((t: any) => String(t.name)));
+        if (!existentes.has('Turnos')) {
+          console.log('🔧 Creando tabla Turnos...');
+          await prismaRuntime.$executeRawUnsafe('CREATE TABLE IF NOT EXISTS "Turnos" ("id" INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT, "abierto_en" DATETIME NOT NULL, "abierto_por" INTEGER NOT NULL, "fondo_inicial" DECIMAL NOT NULL DEFAULT 0, "estado" TEXT NOT NULL DEFAULT \'abierto\', "cerrado_en" DATETIME, "cerrado_por" INTEGER, "efectivo_esperado" DECIMAL, "efectivo_contado" DECIMAL, "diferencia" DECIMAL, "notas" TEXT, "resumen_cierre" TEXT)');
+          await prismaRuntime.$executeRawUnsafe('CREATE INDEX IF NOT EXISTS "Turnos_estado_idx" ON "Turnos"("estado")');
+          await prismaRuntime.$executeRawUnsafe('CREATE INDEX IF NOT EXISTS "Turnos_abierto_en_idx" ON "Turnos"("abierto_en")');
+        }
+        if (!existentes.has('Retiros_caja')) {
+          console.log('🔧 Creando tabla Retiros_caja...');
+          await prismaRuntime.$executeRawUnsafe('CREATE TABLE IF NOT EXISTS "Retiros_caja" ("id" INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT, "turno_id" INTEGER NOT NULL, "fecha" DATETIME NOT NULL, "monto" DECIMAL NOT NULL, "concepto" TEXT NOT NULL, "usuario_id" INTEGER NOT NULL, CONSTRAINT "Retiros_caja_turno_id_fkey" FOREIGN KEY ("turno_id") REFERENCES "Turnos" ("id") ON DELETE RESTRICT ON UPDATE CASCADE)');
+          await prismaRuntime.$executeRawUnsafe('CREATE INDEX IF NOT EXISTS "Retiros_caja_turno_id_idx" ON "Retiros_caja"("turno_id")');
+        }
+      } catch (e4) {
+        console.error('Error comprobando/creando tablas de caja:', e4);
+      }
     } catch (schemaErr) {
       console.error('Error comprobando/actualizando esquema en runtime:', schemaErr);
     }
@@ -1323,6 +1284,22 @@ function getPrisma(): PrismaClientType {
   try {
     if (typeof _resolveDbReady === 'function') _resolveDbReady();
   } catch (e) { /* ignore */ }
+
+  iniciarLicencias();
+
+  // Respaldos: uno al arrancar, cada pocas horas y al cerrar
+  iniciarRespaldos({
+    dbPath: () => dbPath,
+    getPrisma,
+    PrismaClient: () => loadPrismaRuntime().PrismaClient,
+    esAdmin: async (event) => {
+      if (isProd && !(event.senderFrame?.url || "").startsWith("app://")) return false;
+      const sesion = sesiones.get(event.sender.id);
+      if (!sesion || sesion.debeCambiar) return false;
+      const u = await getPrisma().usuarios.findUnique({ where: { id: sesion.id }, select: { rol: true, activo: true } });
+      return !!u && u.activo && u.rol === "admin";
+    },
+  });
 
   // Ventana principal
   const mainWindow: BrowserWindow = createWindow("main", {
@@ -1344,39 +1321,45 @@ function getPrisma(): PrismaClientType {
 })();
 
 app.on("window-all-closed", () => {
-  app.quit();
+  // Respaldo al cerrar, sin dejar la app colgada si tarda demasiado
+  Promise.race([respaldoAutomatico(), new Promise((listo) => setTimeout(listo, 8000))]).finally(() => app.quit());
 });
 
 // Exponer la ruta de DB si la necesitas en renderer
 ipcMain.handle("get-db-path", async () => dbPath);
 
 // Autenticación vía IPC para producción (sin Next API)
-ipcMain.handle("auth:login", async (_event, payload: { usuario: string; password: string }) => {
+ipcMain.handle("auth:logout", async (event) => {
+  sesiones.delete(event.sender.id);
+  return { ok: true };
+});
+
+// Frenado básico de fuerza bruta: 5 fallos seguidos por usuario bloquean 60 s
+const intentosFallidos = new Map<string, { n: number; ultimo: number; hasta: number }>();
+
+ipcMain.handle("auth:login", async (event, payload: { usuario: string; password: string }) => {
   try {
+    const claveIntentos = String((payload && payload.usuario) || "").trim().toLowerCase();
+    const bloqueo = intentosFallidos.get(claveIntentos);
+    if (bloqueo && bloqueo.hasta > Date.now()) {
+      return { ok: false, error: "Demasiados intentos. Espera un minuto e inténtalo de nuevo." };
+    }
     const prisma = getPrisma();
-    const { usuario, password } = payload || ({} as any);
-    if (!usuario || !password) {
-      return { ok: false, error: "Parámetros inválidos" };
+    const r = await autenticar(prisma, (pw, h) => bcrypt.compare(pw, h), payload);
+    if (!r.ok) {
+      if (r.credenciales) {
+        const prev = intentosFallidos.get(claveIntentos);
+        const n = (prev && Date.now() - prev.ultimo < 600000 ? prev.n : 0) + 1;
+        intentosFallidos.set(claveIntentos, { n, ultimo: Date.now(), hasta: n >= 5 ? Date.now() + 60000 : 0 });
+      }
+      return { ok: false, error: r.error };
     }
-    const user = await prisma.usuarios.findUnique({ where: { usuario } });
-    if (!user) {
-      return { ok: false, error: "Usuario o contraseña inválidos" };
-    }
-    const ok = await bcrypt.compare(password, user.password_hash);
-    if (!ok) {
-      return { ok: false, error: "Usuario o contraseña inválidos" };
-    }
-    // Retorna info mínima del usuario
-    return {
-      ok: true,
-      data: {
-        id: user.id,
-        nombre: user.nombre,
-        usuario: user.usuario,
-        rol: user.rol,
-        activo: user.activo,
-      },
-    };
+    intentosFallidos.delete(claveIntentos);
+    // Abre la sesión en main, ligada a esta ventana
+    const wcId = event.sender.id;
+    sesiones.set(wcId, { id: r.data.id, debeCambiar: Boolean(r.data.debe_cambiar_password) });
+    event.sender.once("destroyed", () => sesiones.delete(wcId));
+    return { ok: true, data: r.data };
   } catch (err) {
     console.error("IPC auth:login error", err);
     return { ok: false, error: (err as any)?.message || "Error interno" };

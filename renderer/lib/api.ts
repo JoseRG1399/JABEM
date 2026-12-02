@@ -1,6 +1,14 @@
 // Small wrapper to route API calls to the main process when the app is
 // running inside the Electron production build (app:// protocol). In
 // development it uses the normal fetch() to hit Next.js API routes.
+// Sesión vencida o ausente en el proceso main: limpia los datos locales y vuelve al login
+function manejarSesionInvalida(resp: any) {
+  if (resp && (resp.code === 'NO_AUTH' || resp.code === 'MUST_CHANGE_PASSWORD') && typeof window !== 'undefined') {
+    try { window.localStorage.removeItem('jabemUser'); } catch (e) { /* ignorar */ }
+    if (!window.location.pathname.replace(/\/+$/, '').endsWith('/login')) window.location.href = '/login';
+  }
+}
+
 export type ApiResponse<T = any> = { ok: boolean; data?: T; error?: string };
 
 export async function apiFetch<T = any>(path: string, opts?: RequestInit): Promise<ApiResponse<T>> {
@@ -37,6 +45,7 @@ export async function apiFetch<T = any>(path: string, opts?: RequestInit): Promi
 
       // Call the main handler
       const res = await (window as any).ipc.invoke('api:call', { path: urlPath, method, body, headers });
+      manejarSesionInvalida(res);
       return res as ApiResponse<T>;
     } catch (err: any) {
       return { ok: false, error: err?.message || String(err) };
@@ -51,6 +60,10 @@ export async function apiFetch<T = any>(path: string, opts?: RequestInit): Promi
       const json = await res.json();
       // If server returns {ok:true,data:...} keep it, otherwise wrap
       if (json && typeof json === 'object' && ('ok' in json)) return json as ApiResponse<T>;
+      if (!res.ok) {
+        const msg = json && (json.error || json.message);
+        return { ok: false, error: msg || `HTTP ${res.status}` } as ApiResponse<T>;
+      }
       return { ok: res.ok, data: json } as ApiResponse<T>;
     } catch (err) {
       return { ok: res.ok, data: undefined as any };
@@ -70,7 +83,11 @@ export type ApiOptions = {
 
 export async function apiCall<T = any>(path: string, opts: ApiOptions = {}): Promise<T> {
   const method = opts.method || 'GET';
-  const isElectron = typeof (window as any).ipc?.invoke === 'function';
+  // api:call solo existe en el build empaquetado (app://); en desarrollo se usa Next API
+  const isElectron =
+    typeof window !== 'undefined' &&
+    window.location.protocol === 'app:' &&
+    typeof (window as any).ipc?.invoke === 'function';
 
   if (isElectron) {
     // Producción: usa IPC
@@ -80,6 +97,7 @@ export async function apiCall<T = any>(path: string, opts: ApiOptions = {}): Pro
       body: opts.body ?? null,
       headers: opts.headers ?? {},
     });
+    manejarSesionInvalida(resp);
     if (!resp || resp.ok === false) {
       const msg = resp?.error || 'Error interno';
       throw new Error(msg);

@@ -3,7 +3,8 @@
 import React, { useState, useEffect } from "react";
 import apiFetch from '../lib/api';
 import Swal from "sweetalert2";
-import { PlusCircle, Trash2 } from "lucide-react";
+import { PlusCircle, Trash2, Sparkles } from "lucide-react";
+import ProductWizard from "../components/ProductWizard";
 
 export default function AltaProductosPage() {
   const [form, setForm] = useState<any>({
@@ -26,19 +27,8 @@ export default function AltaProductosPage() {
   const [pagina, setPagina] = useState(1);
   const ITEMS_POR_PAGINA = 20;
   const [tablaLoading, setTablaLoading] = useState(false);
-  // Modal de presentaciones (React)
-  const [presentacionModalOpen, setPresentacionModalOpen] = useState(false);
-  const [presentacionProductoId, setPresentacionProductoId] = useState<number | null>(null);
-  const [presentacionProductoInfo, setPresentacionProductoInfo] = useState<any>(null);
-  const [presentacionForm, setPresentacionForm] = useState({
-    nombre: "",
-    unidad: "kg",
-    factor_a_base: "",
-    precio_unitario: "",
-    codigo_barras: "",
-    es_default: false,
-  });
-  const [presentacionLoading, setPresentacionLoading] = useState(false);
+  // Asistente paso a paso (producto nuevo / agregar presentaciones)
+  const [wizard, setWizard] = useState<null | { mode: "nuevo" | "presentaciones"; productoId?: number }>(null);
 
   function generarCodigo(nombre) {
     if (!nombre) return "";
@@ -156,10 +146,11 @@ export default function AltaProductosPage() {
       if (!res.ok) throw new Error(res.error || 'Error al registrar producto');
 
       await Swal.fire({
-        title: "¡Producto registrado!",
-        text: "El producto ha sido dado de alta correctamente.",
+        title: "¡Cambios guardados!",
+        text: "El producto se actualizó correctamente.",
         icon: "success",
         confirmButtonText: "OK",
+        timer: 1600,
       });
 
       // Reset y refresco
@@ -175,8 +166,6 @@ export default function AltaProductosPage() {
       });
       fetchProductos(busqueda);
 
-      // Abrimos modal para crear presentaciones del nuevo producto:
-  await abrirModalPresentaciones((res.data as any)?.id);
     } catch (err) {
       setError(err.message || "Error al registrar producto");
     } finally {
@@ -241,85 +230,42 @@ export default function AltaProductosPage() {
     }
   }
 
-  // === Modal de presentaciones ===
-  function abrirModalPresentaciones(productoId: number) {
-    const id = Number(productoId) || 0;
-    setPresentacionProductoId(id);
-    setPresentacionForm({ nombre: "", unidad: "kg", factor_a_base: "", precio_unitario: "", codigo_barras: "", es_default: false });
-    setPresentacionProductoInfo(null);
-      if (id) {
-      apiFetch(`/api/alta-productos/productos-detalle?id=${id}`)
-        .then((r) => r.ok ? r.data : null)
-        .then((json) => setPresentacionProductoInfo(json))
-        .catch(() => setPresentacionProductoInfo(null));
-    }
-    setPresentacionModalOpen(true);
-  }
-
-  function showPresentacionHelp(field: string) {
-    const infoMap: Record<string, string> = {
-      nombre: 'Nombre descriptivo de la presentación (ej: "Bulto 20kg"). Útil para identificar la presentación en ventas y listados.',
-      unidad: 'Unidad de medida de esta presentación. Afecta cómo se interpreta el factor a la unidad base.',
-      factor: 'Cuántas unidades base equivale esta presentación. Ej: si un bulto son 20 kg, el factor sería 20. si son piezas, poner 1.',
-      precio: 'Precio unitario de la presentación. Se usa como precio por defecto al vender con esta presentación.',
-      codigo: 'Código de barras opcional para la presentación. Útil para lector de códigos y búsqueda rápida.',
-      es_default: 'Si está marcado, esta presentación será la seleccionada por defecto al crear ventas o mostrar el producto.',
-    };
-    Swal.fire({ icon: 'info', title: 'Ayuda', text: infoMap[field] || '' });
-  }
-
-  async function submitPresentacion() {
-    // validations
-    const nombre = (presentacionForm.nombre || '').trim();
-    const unidad = presentacionForm.unidad;
-    const factor = Number(presentacionForm.factor_a_base || 0);
-    const precio = Number(presentacionForm.precio_unitario || 0);
-    if (!nombre) return Swal.fire('Error', 'El nombre es obligatorio', 'error');
-    if (!unidad) return Swal.fire('Error', 'La unidad es obligatoria', 'error');
-    if (!(factor > 0)) return Swal.fire('Error', 'El factor a base debe ser mayor que 0', 'error');
-    if (!(precio >= 0)) return Swal.fire('Error', 'El precio unitario debe ser 0 o mayor', 'error');
-    if (!presentacionProductoId) return Swal.fire('Error', 'Producto inválido', 'error');
-
-    setPresentacionLoading(true);
-    try {
-      const payloadBody = [{ producto_id: presentacionProductoId, nombre, unidad, factor_a_base: factor, precio_unitario: precio, codigo_barras: presentacionForm.codigo_barras || null, es_default: Boolean(presentacionForm.es_default) }];
-  const res = await apiFetch('/api/alta-productos/presentaciones', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payloadBody) });
-  if (!res.ok) throw new Error(res.error || 'Error al crear presentaciones');
-      await Swal.fire('Presentación registrada', `Se guardó "${nombre}" correctamente.`, 'success');
-      // preguntar si agregar otra
-      const resp = await Swal.fire({ icon: 'question', title: '¿Agregar otra presentación?', showCancelButton: true, confirmButtonText: 'Sí', cancelButtonText: 'No' });
-      if (resp.isConfirmed) {
-        // reset form for another
-        setPresentacionForm({ nombre: '', unidad: 'kg', factor_a_base: '', precio_unitario: '', codigo_barras: '', es_default: false });
-      } else {
-        setPresentacionModalOpen(false);
-      }
-    } catch (err: any) {
-      await Swal.fire('Error', err?.message || 'No se pudo crear la presentación', 'error');
-    } finally {
-      setPresentacionLoading(false);
-      fetchProductos(busqueda);
-    }
-  }
-
   return (
-    <div className="min-h-screen bg-[#091B26] p-6">
+    <div className="min-h-screen bg-app p-6">
       <button
         onClick={() => window.location.href = "/gestor-productos-menu"}
-        className="mb-4 px-4 py-2 rounded-xl bg-[#038C65] text-white font-semibold shadow hover:bg-[#027857]"
+        className="mb-4 px-4 py-2 rounded-xl bg-brand text-white font-semibold shadow hover:bg-brand-hover"
       >
         ← Volver al gestor de productos
       </button>
       <div className="mx-auto max-w-7xl">
-        <h1 className="text-2xl font-bold text-[#038C65] mb-6">Alta de productos</h1>
+        <h1 className="text-2xl font-bold text-brand-text mb-6">Alta de productos</h1>
 
         {/* Dos columnas: izquierda formulario, derecha tabla */}
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-8">
-          {/* Columna izquierda: Formulario */}
-          <div className="bg-white rounded-xl shadow p-8">
+          {/* Columna izquierda: asistente (nuevo) o formulario (editar) */}
+          {!form.id ? (
+            <div className="bg-surface rounded-xl shadow p-8 h-fit">
+              <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-brand/15 text-brand-text mb-4"><Sparkles className="h-6 w-6" /></div>
+              <h2 className="text-xl font-bold text-ink mb-2">Agregar un producto nuevo</h2>
+              <p className="text-muted mb-4">Te guiamos paso a paso, sin tecnicismos:</p>
+              <ol className="space-y-2 mb-6 text-sm text-ink">
+                <li className="flex gap-3"><span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-brand text-white text-xs font-bold">1</span> Nombre y categoría</li>
+                <li className="flex gap-3"><span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-brand text-white text-xs font-bold">2</span> Cómo se mide (kilos, piezas, bultos)</li>
+                <li className="flex gap-3"><span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-brand text-white text-xs font-bold">3</span> Inventario y costo</li>
+                <li className="flex gap-3"><span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-brand text-white text-xs font-bold">4</span> Cómo lo vendes (presentaciones y precios)</li>
+                <li className="flex gap-3"><span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-brand text-white text-xs font-bold">5</span> Revisar y guardar</li>
+              </ol>
+              <button type="button" onClick={() => setWizard({ mode: "nuevo" })} className="w-full rounded-xl bg-brand text-white font-semibold px-5 py-3 shadow hover:bg-brand-hover lift">
+                + Nuevo producto
+              </button>
+              <p className="mt-3 text-xs text-muted">Para modificar un producto existente usa el lápiz de la tabla. Para agregarle formas de venta usa el botón verde (+).</p>
+            </div>
+          ) : (
+          <div className="bg-surface rounded-xl shadow p-8">
             <form className="space-y-4" onSubmit={handleSubmit}>
-              <label className="block text-sm font-medium text-[#038C65] mb-1" htmlFor="nombre">
-                Nombre <button type="button" onClick={() => showFieldHelp('nombre')} className="ml-2 text-sm bg-[#0EA5A5] text-white px-2 py-0.5 rounded">?</button>
+              <label className="block text-sm font-medium text-brand-text mb-1" htmlFor="nombre">
+                Nombre <button type="button" onClick={() => showFieldHelp('nombre')} className="ml-2 text-sm bg-accent text-white px-2 py-0.5 rounded">?</button>
               </label>
               <input
                 id="nombre"
@@ -328,11 +274,11 @@ export default function AltaProductosPage() {
                 onChange={handleInputtwo}
                 placeholder="Nombre del producto"
                 required
-                className="w-full rounded-xl border px-3 py-2 text-black bg-white mb-2"
+                className="w-full rounded-xl border px-3 py-2 text-ink bg-surface mb-2"
               />
 
-              <label className="block text-sm font-medium text-[#038C65] mb-1" htmlFor="descripcion">
-                Descripción <button type="button" onClick={() => showFieldHelp('descripcion')} className="ml-2 text-sm bg-[#0EA5A5] text-white px-2 py-0.5 rounded">?</button>
+              <label className="block text-sm font-medium text-brand-text mb-1" htmlFor="descripcion">
+                Descripción <button type="button" onClick={() => showFieldHelp('descripcion')} className="ml-2 text-sm bg-accent text-white px-2 py-0.5 rounded">?</button>
               </label>
               <textarea
                 id="descripcion"
@@ -341,11 +287,11 @@ export default function AltaProductosPage() {
                 onChange={handleInput}
                 placeholder="Descripción"
                 required
-                className="w-full rounded-xl border px-3 py-2 text-black bg-white mb-2"
+                className="w-full rounded-xl border px-3 py-2 text-ink bg-surface mb-2"
               />
 
-              <label className="block text-sm font-medium text-[#038C65] mb-1" htmlFor="categoria_id">
-                Categoría <button type="button" onClick={() => showFieldHelp('categoria')} className="ml-2 text-sm bg-[#0EA5A5] text-white px-2 py-0.5 rounded">?</button>
+              <label className="block text-sm font-medium text-brand-text mb-1" htmlFor="categoria_id">
+                Categoría <button type="button" onClick={() => showFieldHelp('categoria')} className="ml-2 text-sm bg-accent text-white px-2 py-0.5 rounded">?</button>
               </label>
               <div className="flex gap-2">
                 <select
@@ -354,7 +300,7 @@ export default function AltaProductosPage() {
                   value={form.categoria_id}
                   onChange={handleInput}
                   required
-                  className="w-full rounded-xl border px-3 py-2 text-black bg-white mb-2"
+                  className="w-full rounded-xl border px-3 py-2 text-ink bg-surface mb-2"
                 >
                   <option value="">Selecciona una categoría</option>
                   {categorias.map((cat) => (
@@ -368,30 +314,30 @@ export default function AltaProductosPage() {
                 <button
                   type="button"
                   onClick={crearCategoria}
-                  className="whitespace-nowrap rounded-xl bg-[#0EA5A5] text-white font-semibold px-4 py-2 h-[42px] mt-[-0.25rem] shadow hover:opacity-90"
+                  className="whitespace-nowrap rounded-xl bg-accent text-white font-semibold px-4 py-2 h-[42px] mt-[-0.25rem] shadow hover:opacity-90"
                   title="Crear nueva categoría"
                 >
                   + Nueva
                 </button>
               </div>
 
-              <label className="block text-sm font-medium text-[#038C65] mb-1" htmlFor="unidad_base">
-                Unidad base <button type="button" onClick={() => showFieldHelp('unidad_base')} className="ml-2 text-sm bg-[#0EA5A5] text-white px-2 py-0.5 rounded">?</button>
+              <label className="block text-sm font-medium text-brand-text mb-1" htmlFor="unidad_base">
+                Unidad base <button type="button" onClick={() => showFieldHelp('unidad_base')} className="ml-2 text-sm bg-accent text-white px-2 py-0.5 rounded">?</button>
               </label>
               <select
                 id="unidad_base"
                 name="unidad_base"
                 value={form.unidad_base}
                 onChange={handleInput}
-                className="w-full rounded-xl border px-3 py-2 text-black bg-white mb-2"
+                className="w-full rounded-xl border px-3 py-2 text-ink bg-surface mb-2"
               >
                 <option value="kg">Kilogramo</option>
                 <option value="bulto">Bulto</option>
                 <option value="pieza">Pieza</option>
               </select>
 
-              <label className="block text-sm font-medium text-[#038C65] mb-1" htmlFor="stock_actual">
-                Stock actual <button type="button" onClick={() => showFieldHelp('stock_actual')} className="ml-2 text-sm bg-[#0EA5A5] text-white px-2 py-0.5 rounded">?</button>
+              <label className="block text-sm font-medium text-brand-text mb-1" htmlFor="stock_actual">
+                Stock actual <button type="button" onClick={() => showFieldHelp('stock_actual')} className="ml-2 text-sm bg-accent text-white px-2 py-0.5 rounded">?</button>
               </label>
               <input
                 id="stock_actual"
@@ -402,11 +348,11 @@ export default function AltaProductosPage() {
                 placeholder="Stock actual"
                 min="0"
                 required
-                className="w-full rounded-xl border px-3 py-2 text-black bg-white mb-2"
+                className="w-full rounded-xl border px-3 py-2 text-ink bg-surface mb-2"
               />
 
-              <label className="block text-sm font-medium text-[#038C65] mb-1" htmlFor="stock_minimo">
-                Stock mínimo <button type="button" onClick={() => showFieldHelp('stock_minimo')} className="ml-2 text-sm bg-[#0EA5A5] text-white px-2 py-0.5 rounded">?</button>
+              <label className="block text-sm font-medium text-brand-text mb-1" htmlFor="stock_minimo">
+                Stock mínimo <button type="button" onClick={() => showFieldHelp('stock_minimo')} className="ml-2 text-sm bg-accent text-white px-2 py-0.5 rounded">?</button>
               </label>
               <input
                 id="stock_minimo"
@@ -417,11 +363,11 @@ export default function AltaProductosPage() {
                 placeholder="Stock mínimo"
                 min="0"
                 required
-                className="w-full rounded-xl border px-3 py-2 text-black bg-white mb-2"
+                className="w-full rounded-xl border px-3 py-2 text-ink bg-surface mb-2"
               />
 
-              <label className="block text-sm font-medium text-[#038C65] mb-1" htmlFor="precio_compra">
-                Precio de compra <button type="button" onClick={() => showFieldHelp('precio')} className="ml-2 text-sm bg-[#0EA5A5] text-white px-2 py-0.5 rounded">?</button>
+              <label className="block text-sm font-medium text-brand-text mb-1" htmlFor="precio_compra">
+                Precio de compra <button type="button" onClick={() => showFieldHelp('precio')} className="ml-2 text-sm bg-accent text-white px-2 py-0.5 rounded">?</button>
               </label>
               <input
                 id="precio_compra"
@@ -433,32 +379,39 @@ export default function AltaProductosPage() {
                 placeholder="Precio al que se compra"
                 min="0"
                 required
-                className="w-full rounded-xl border px-3 py-2 text-black bg-white mb-2"
+                className="w-full rounded-xl border px-3 py-2 text-ink bg-surface mb-2"
               />
 
               <label
-                className="block text-sm font-medium text-[#038C65] mb-1"
+                className="block text-sm font-medium text-brand-text mb-1"
                 htmlFor="codigo_barras"
               >
-                Código de barras <button type="button" onClick={() => showFieldHelp('codigo_barras')} className="ml-2 text-sm bg-[#0EA5A5] text-white px-2 py-0.5 rounded">?</button>
+                Código de barras <button type="button" onClick={() => showFieldHelp('codigo_barras')} className="ml-2 text-sm bg-accent text-white px-2 py-0.5 rounded">?</button>
               </label>
               <input
                 id="codigo_barras"
                 name="codigo_barras"
                 value={form.codigo_barras}
                 readOnly
-                className="w-full rounded-xl border px-3 py-2 text-black bg-gray-100 mb-2 cursor-not-allowed"
+                className="w-full rounded-xl border px-3 py-2 text-ink bg-surface2 mb-2 cursor-not-allowed"
               />
 
               {/* Botones al final del formulario, uno junto al otro */}
               <div className="flex flex-col sm:flex-row gap-3 sm:justify-end pt-2">
 
                 <button
+                  type="button"
+                  onClick={() => setForm({ nombre: "", descripcion: "", categoria_id: "", unidad_base: "kg", stock_actual: "0", stock_minimo: "0", codigo_barras: "", precio_compra: "0.00" })}
+                  className="rounded-xl border border-line px-5 py-2 font-semibold text-ink hover:bg-surface2"
+                >
+                  Cancelar edición
+                </button>
+                <button
                   type="submit"
                   disabled={loading}
-                  className="rounded-xl bg-[#038C65] text-white font-semibold px-5 py-2 shadow hover:bg-[#027857] disabled:opacity-60"
+                  className="rounded-xl bg-brand text-white font-semibold px-5 py-2 shadow hover:bg-brand-hover disabled:opacity-60"
                 >
-                  {loading ? "Guardando..." : (form.id ? 'Guardar cambios' : 'Registrar producto')}
+                  {loading ? "Guardando..." : 'Guardar cambios'}
                 </button>
               </div>
 
@@ -466,23 +419,25 @@ export default function AltaProductosPage() {
             </form>
           </div>
 
+          )}
+
           {/* Columna derecha: Tabla */}
-          <div className="bg-white rounded-xl shadow p-8">
-            <h2 className="text-xl font-bold text-[#038C65] mb-4">Lista de productos</h2>
-            <p className="text-sm text-gray-600 mb-4">En esta sección podrás ver todos los productos registrados en el sistema y agregar presentaciones para venta.</p>
+          <div className="bg-surface rounded-xl shadow p-8">
+            <h2 className="text-xl font-bold text-brand-text mb-4">Lista de productos</h2>
+            <p className="text-sm text-muted mb-4">En esta sección podrás ver todos los productos registrados en el sistema y agregar presentaciones para venta.</p>
 
             <input
               type="text"
               value={busqueda}
               onChange={handleBusqueda}
               placeholder="Buscar por nombre"
-              className="w-full rounded-xl border px-3 py-2 text-black bg-white mb-4"
+              className="w-full rounded-xl border px-3 py-2 text-ink bg-surface mb-4"
             />
 
             <div className="overflow-x-auto">
-              <table className="min-w-full bg-white border rounded-xl">
+              <table className="min-w-full bg-surface border rounded-xl">
                 <thead>
-                  <tr className="bg-[#F2F0EB] text-[#038C65]">
+                  <tr className="bg-surface2 text-brand-text">
                     <th className="px-3 py-2">Nombre</th>
                     <th className="px-3 py-2">Categoría</th>
                     <th className="px-3 py-2">Stock</th>
@@ -520,7 +475,7 @@ export default function AltaProductosPage() {
                           {/* Botón presentaciones */}
                           <button
                             className="bg-[#059669] p-2 rounded hover:bg-[#047857]"
-                            onClick={() => abrirModalPresentaciones(prod.id)}
+                            onClick={() => setWizard({ mode: "presentaciones", productoId: prod.id })}
                             title="Agregar presentaciones"
                           >
                             <PlusCircle className="h-5 w-5 text-white" />
@@ -552,10 +507,10 @@ export default function AltaProductosPage() {
             </div>
               {/* Paginación */}
               <div className="mt-3 flex items-center justify-between">
-                <div className="text-sm text-gray-600">Página {pagina} de {totalPaginas} — {productosFiltrados.length} productos</div>
+                <div className="text-sm text-muted">Página {pagina} de {totalPaginas} — {productosFiltrados.length} productos</div>
                 <div className="flex gap-2">
-                  <button disabled={pagina <= 1} onClick={() => setPagina(p => Math.max(1, p - 1))} className="px-3 py-1 rounded bg-gray-100">Anterior</button>
-                  <button disabled={pagina >= totalPaginas} onClick={() => setPagina(p => Math.min(totalPaginas, p + 1))} className="px-3 py-1 rounded bg-gray-100">Siguiente</button>
+                  <button disabled={pagina <= 1} onClick={() => setPagina(p => Math.max(1, p - 1))} className="px-3 py-1 rounded bg-surface2">Anterior</button>
+                  <button disabled={pagina >= totalPaginas} onClick={() => setPagina(p => Math.min(totalPaginas, p + 1))} className="px-3 py-1 rounded bg-surface2">Siguiente</button>
                 </div>
               </div>
           </div>
@@ -564,58 +519,14 @@ export default function AltaProductosPage() {
         {/* /grid */}
       </div>
 
-      {/* Modal React para presentaciones */}
-      {presentacionModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50">
-          <div className="w-full max-w-2xl bg-white rounded-xl shadow-lg p-6">
-            <div className="flex justify-between items-center mb-4">
-              <h3 className="text-lg font-bold text-[#038C65]">Nueva presentación {presentacionProductoInfo ? `para "${presentacionProductoInfo.nombre}"` : ''}</h3>
-              <div className="flex gap-2">
-                <button className="px-3 py-1 rounded bg-gray-200" onClick={() => setPresentacionModalOpen(false)}>Cerrar</button>
-              </div>
-            </div>
-
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              <div>
-                <label className="block font-medium">Nombre <button type="button" onClick={() => showPresentacionHelp('nombre')} className="ml-2 text-sm bg-[#0EA5A5] text-white px-2 rounded">?</button></label>
-                <input value={presentacionForm.nombre} onChange={(e) => setPresentacionForm(prev => ({ ...prev, nombre: e.target.value }))} className="w-full rounded-xl border px-3 py-2" />
-              </div>
-              <div>
-                <label className="block font-medium">Unidad <button type="button" onClick={() => showPresentacionHelp('unidad')} className="ml-2 text-sm bg-[#0EA5A5] text-white px-2 rounded">?</button></label>
-                <select value={presentacionForm.unidad} onChange={(e) => setPresentacionForm(prev => ({ ...prev, unidad: e.target.value }))} className="w-full rounded-xl border px-3 py-2">
-                  <option value="kg">Kilogramo</option>
-                  <option value="bulto">Bulto</option>
-                  <option value="pieza">Pieza</option>
-                </select>
-              </div>
-
-              <div>
-                <label className="block font-medium">Factor a base <button type="button" onClick={() => showPresentacionHelp('factor')} className="ml-2 text-sm bg-[#0EA5A5] text-white px-2 rounded">?</button></label>
-                <input type="number" min="0.0001" step="0.0001" value={presentacionForm.factor_a_base} onChange={(e) => setPresentacionForm(prev => ({ ...prev, factor_a_base: e.target.value }))} className="w-full rounded-xl border px-3 py-2" />
-              </div>
-
-              <div>
-                <label className="block font-medium">Precio unitario <button type="button" onClick={() => showPresentacionHelp('precio')} className="ml-2 text-sm bg-[#0EA5A5] text-white px-2 rounded">?</button></label>
-                <input type="number" min="0" step="0.01" value={presentacionForm.precio_unitario} onChange={(e) => setPresentacionForm(prev => ({ ...prev, precio_unitario: e.target.value }))} className="w-full rounded-xl border px-3 py-2" />
-              </div>
-
-              <div className="md:col-span-2">
-                <label className="block font-medium">Código de barras <button type="button" onClick={() => showPresentacionHelp('codigo')} className="ml-2 text-sm bg-[#0EA5A5] text-white px-2 rounded">?</button></label>
-                <input value={presentacionForm.codigo_barras} onChange={(e) => setPresentacionForm(prev => ({ ...prev, codigo_barras: e.target.value }))} className="w-full rounded-xl border px-3 py-2" />
-              </div>
-
-              <div className="md:col-span-2 flex items-center gap-3">
-                <input id="es_default" type="checkbox" checked={Boolean(presentacionForm.es_default)} onChange={(e) => setPresentacionForm(prev => ({ ...prev, es_default: e.target.checked }))} />
-                <label htmlFor="es_default" className="font-medium">Marcar como presentación por defecto <button type="button" onClick={() => showPresentacionHelp('es_default')} className="ml-2 text-sm bg-[#0EA5A5] text-white px-2 rounded">?</button></label>
-              </div>
-            </div>
-
-            <div className="mt-6 flex justify-end gap-3">
-              <button disabled={presentacionLoading} onClick={() => setPresentacionModalOpen(false)} className="px-4 py-2 rounded-xl bg-gray-200">Cancelar</button>
-              <button disabled={presentacionLoading} onClick={submitPresentacion} className="px-4 py-2 rounded-xl bg-[#038C65] text-white">{presentacionLoading ? 'Guardando...' : 'Guardar presentación'}</button>
-            </div>
-          </div>
-        </div>
+      {wizard && (
+        <ProductWizard
+          mode={wizard.mode}
+          productoId={wizard.productoId}
+          categorias={categorias}
+          onClose={() => setWizard(null)}
+          onSaved={() => { fetchProductos(busqueda); fetchCategorias(); }}
+        />
       )}
 
     </div>

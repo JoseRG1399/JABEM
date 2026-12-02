@@ -2,12 +2,15 @@
   "private": true,
   "name": "jabem",
   "description": "My application description",
-  "version": "1.0.0",
+  "version": "3.15.0",
   "author": "Jabem Team <riosgil.3099@gmail.com> (https://github.com/joshdev)",
   "main": "app/background.js",
  "scripts": {
   "dev": "nextron",
-  "prebuild:win": "node ./scripts/make-seed.js",
+  "predev": "node ./scripts/make-seed.js --if-missing",
+  "prebuild": "node ./scripts/make-seed.js",
+  "prepack": "node ./scripts/make-seed.js",
+  "prebuild:win": "node ./scripts/revisar-llave.js && node ./scripts/make-seed.js",
   "build:win": "nextron build --win nsis",
   "build": "nextron build",
   "pack": "nextron build --dir",
@@ -16,6 +19,8 @@
   "db:migrate": "prisma migrate dev --schema=./main/db/schema.prisma",
   "db:deploy": "prisma migrate deploy --schema=./main/db/schema.prisma",
   "db:studio": "prisma studio --schema=./main/db/schema.prisma",
+  "licencia:llave": "node ./herramientas/licencias.js crear-llave",
+  "licencia:nueva": "node ./herramientas/licencias.js nueva",
   "db:seed": "ts-node ./main/db/seed.ts"
 }
 ,

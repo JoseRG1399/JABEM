@@ -8,13 +8,15 @@ datasource db {
 }
 
 model Usuarios {
-  id            Int      @id @default(autoincrement())
-  nombre        String
-  usuario       String   @unique
-  password_hash String
-  rol           Rol
-  activo        Boolean  @default(true)
-  ventas        Ventas[]
+  id                    Int      @id @default(autoincrement())
+  nombre                String
+  usuario               String   @unique
+  password_hash         String
+  rol                   Rol
+  activo                Boolean  @default(true)
+  // true = debe elegir una contraseña nueva antes de usar el sistema (usuario nuevo o clave por defecto)
+  debe_cambiar_password Boolean  @default(false)
+  ventas                Ventas[]
 }
 
 model Configuracion {
@@ -69,6 +71,38 @@ model Presentaciones_producto {
   @@index([producto_id])
 }
 
+// Turno de caja (caja compartida, uso opcional). Las ventas del turno se determinan por fecha.
+model Turnos {
+  id                Int            @id @default(autoincrement())
+  abierto_en        DateTime
+  abierto_por       Int // id del usuario que abrió
+  fondo_inicial     Decimal        @default(0)
+  estado            EstadoTurno    @default(abierto)
+  cerrado_en        DateTime?
+  cerrado_por       Int?
+  efectivo_esperado Decimal?
+  efectivo_contado  Decimal?
+  diferencia        Decimal? // contado - esperado (+ sobrante / - faltante)
+  notas             String?
+  resumen_cierre    String? // JSON con el desglose al momento del cierre
+  retiros           Retiros_caja[]
+
+  @@index([estado])
+  @@index([abierto_en])
+}
+
+model Retiros_caja {
+  id         Int      @id @default(autoincrement())
+  turno_id   Int
+  fecha      DateTime
+  monto      Decimal
+  concepto   String
+  usuario_id Int
+  turno      Turnos   @relation(fields: [turno_id], references: [id])
+
+  @@index([turno_id])
+}
+
 model Ventas {
   id                   Int             @id @default(autoincrement())
   usuario_id           Int
@@ -78,6 +112,10 @@ model Ventas {
   descuento_monto      Decimal         @default(0) // Monto del descuento en dinero
   total                Decimal
   metodo_pago          MetodoPago
+  estado               EstadoVenta     @default(completada)
+  cancelada_en         DateTime?
+  cancelada_por        Int? // id del usuario que canceló
+  motivo_cancelacion   String?
   detalle              Detalle_venta[]
   usuario              Usuarios        @relation(fields: [usuario_id], references: [id])
 
@@ -133,6 +171,16 @@ enum MetodoPago {
   efectivo
   tarjeta
   transferencia
+}
+
+enum EstadoTurno {
+  abierto
+  cerrado
+}
+
+enum EstadoVenta {
+  completada
+  cancelada
 }
 
 enum TipoMovimiento {

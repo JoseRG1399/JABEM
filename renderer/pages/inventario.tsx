@@ -205,59 +205,59 @@ export default function InventarioPage() {
   }
 
   return (
-    <div className="min-h-screen bg-[#091B26] p-6">
+    <div className="min-h-screen bg-app p-6">
       <button
         onClick={() => window.location.href = "/menuPrincipal"}
-        className="mb-4 px-4 py-2 rounded-xl bg-[#038C65] text-white font-semibold shadow hover:bg-[#027857]">
+        className="mb-4 px-4 py-2 rounded-xl bg-brand text-white font-semibold shadow hover:bg-brand-hover">
         ← Volver al menú principal
       </button>
       <div className="max-w-6xl mx-auto space-y-6">
         {/* KPIs del Inventario */}
         {kpis && (
-          <div className="bg-white rounded-xl p-6 shadow">
-            <h2 className="text-xl font-bold text-[#038C65] mb-6">Resumen del Inventario</h2>
+          <div className="bg-surface rounded-xl p-6 shadow">
+            <h2 className="text-xl font-bold text-brand-text mb-6">Resumen del Inventario</h2>
             
             {/* KPIs Principales */}
             <div className="grid grid-cols-2 md:grid-cols-4 gap-4 mb-6">
-              <div className="p-4 rounded-lg bg-[#F2F0EB]">
-                <div className="text-sm text-gray-500 flex items-center">
+              <div className="p-4 rounded-lg bg-surface2">
+                <div className="text-sm text-muted flex items-center">
                   Valor Total del Inventario
                   <button 
                     onClick={() => Swal.fire('Info', 'Valor total del inventario basado en: Stock × Precio de Compra', 'info')}
-                    className="ml-1 text-xs bg-gray-300 rounded-full w-4 h-4 flex items-center justify-center"
+                    className="ml-1 text-xs bg-line rounded-full w-4 h-4 flex items-center justify-center"
                   >?</button>
                 </div>
-                <div className="text-xl font-semibold text-[#038C65]">{formatCurrency(kpis.valorTotalInventario)}</div>
+                <div className="text-xl font-semibold text-brand-text">{formatCurrency(kpis.valorTotalInventario)}</div>
               </div>
               
-              <div className="p-4 rounded-lg bg-[#F2F0EB]">
-                <div className="text-sm text-gray-500 flex items-center">
+              <div className="p-4 rounded-lg bg-surface2">
+                <div className="text-sm text-muted flex items-center">
                   Total de Productos
                   <button 
                     onClick={() => Swal.fire('Info', 'Número total de productos registrados en el sistema', 'info')}
-                    className="ml-1 text-xs bg-gray-300 rounded-full w-4 h-4 flex items-center justify-center"
+                    className="ml-1 text-xs bg-line rounded-full w-4 h-4 flex items-center justify-center"
                   >?</button>
                 </div>
                 <div className="text-xl font-semibold">{kpis.totalProductos}</div>
               </div>
               
-              <div className="p-4 rounded-lg bg-[#F2F0EB]">
-                <div className="text-sm text-gray-500 flex items-center">
+              <div className="p-4 rounded-lg bg-surface2">
+                <div className="text-sm text-muted flex items-center">
                   Productos Críticos
                   <button 
                     onClick={() => Swal.fire('Info', 'Productos con stock igual o menor al stock mínimo establecido', 'info')}
-                    className="ml-1 text-xs bg-gray-300 rounded-full w-4 h-4 flex items-center justify-center"
+                    className="ml-1 text-xs bg-line rounded-full w-4 h-4 flex items-center justify-center"
                   >?</button>
                 </div>
                 <div className="text-xl font-semibold text-red-600">{kpis.productosCriticos} ({kpis.porcentajeCriticos}%)</div>
               </div>
               
-              <div className="p-4 rounded-lg bg-[#F2F0EB]">
-                <div className="text-sm text-gray-500 flex items-center">
+              <div className="p-4 rounded-lg bg-surface2">
+                <div className="text-sm text-muted flex items-center">
                   Valor Promedio/Producto
                   <button 
                     onClick={() => Swal.fire('Info', 'Valor promedio de inventario por producto (Valor Total ÷ Total Productos)', 'info')}
-                    className="ml-1 text-xs bg-gray-300 rounded-full w-4 h-4 flex items-center justify-center"
+                    className="ml-1 text-xs bg-line rounded-full w-4 h-4 flex items-center justify-center"
                   >?</button>
                 </div>
                 <div className="text-xl font-semibold">{formatCurrency(kpis.valorPromedioPorProducto)}</div>
@@ -288,22 +288,22 @@ export default function InventarioPage() {
             {/* Top 5 Productos por Valor */}
             {kpis.productosTopValor && kpis.productosTopValor.length > 0 && (
               <div>
-                <h3 className="font-semibold mb-3 text-gray-700">Top 5 Productos por Valor de Inventario</h3>
+                <h3 className="font-semibold mb-3 text-ink">Top 5 Productos por Valor de Inventario</h3>
                 <div className="overflow-x-auto">
-                  <table className="min-w-full bg-white border rounded-lg">
-                    <thead className="bg-gray-50">
+                  <table className="min-w-full bg-surface border rounded-lg">
+                    <thead className="bg-surface2">
                       <tr>
-                        <th className="px-4 py-2 text-left font-medium text-gray-600">#</th>
-                        <th className="px-4 py-2 text-left font-medium text-gray-600">Producto</th>
-                        <th className="px-4 py-2 text-right font-medium text-gray-600">Valor en Inventario</th>
+                        <th className="px-4 py-2 text-left font-medium text-muted">#</th>
+                        <th className="px-4 py-2 text-left font-medium text-muted">Producto</th>
+                        <th className="px-4 py-2 text-right font-medium text-muted">Valor en Inventario</th>
                       </tr>
                     </thead>
                     <tbody>
                       {kpis.productosTopValor.map((producto, index) => (
-                        <tr key={index} className="border-b hover:bg-gray-50">
-                          <td className="px-4 py-2 font-medium text-gray-500">{index + 1}</td>
+                        <tr key={index} className="border-b hover:bg-surface2">
+                          <td className="px-4 py-2 font-medium text-muted">{index + 1}</td>
                           <td className="px-4 py-2">{producto.nombre}</td>
-                          <td className="px-4 py-2 text-right font-semibold text-[#038C65]">
+                          <td className="px-4 py-2 text-right font-semibold text-brand-text">
                             {formatCurrency(producto.valorInventario)}
                           </td>
                         </tr>
@@ -317,11 +317,11 @@ export default function InventarioPage() {
         )}
 
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-          <div className="col-span-2 bg-white rounded-xl p-6 shadow">
-          <h2 className="text-xl font-bold text-[#038C65] mb-4">Productos y arqueo</h2>
+          <div className="col-span-2 bg-surface rounded-xl p-6 shadow">
+          <h2 className="text-xl font-bold text-brand-text mb-4">Productos y arqueo</h2>
           <div className="mb-4 flex items-center gap-3">
             <input value={busqueda} onChange={(e) => { setBusqueda(e.target.value); setPagina(1); }} placeholder="Buscar producto..." className="rounded border px-3 py-2 w-full" />
-            <button onClick={() => { setBusqueda(''); setPagina(1); fetchProductos(); fetchKPIs(); }} className="px-3 py-2 rounded bg-gray-100">Limpiar</button>
+            <button onClick={() => { setBusqueda(''); setPagina(1); fetchProductos(); fetchKPIs(); }} className="px-3 py-2 rounded bg-surface2">Limpiar</button>
             <button onClick={() => imprimirArqueo()} className="px-3 py-2 rounded bg-[#0F1724] text-white">Imprimir</button>
           </div>
 
@@ -331,14 +331,14 @@ export default function InventarioPage() {
               <div className="text-sm text-[#D32F2F] font-semibold">⚠️ Productos en stock crítico: {criticosCount}</div>
               <div className="flex items-center gap-2">
                 <button onClick={() => setSoloCriticos(s => !s)} className="px-3 py-1 rounded bg-red-100 text-red-800">{soloCriticos ? 'Ver todos' : 'Ver críticos'}</button>
-                <button onClick={() => { setSoloCriticos(false); fetchProductos(); fetchKPIs(); }} className="px-3 py-1 rounded bg-gray-100">Refrescar</button>
+                <button onClick={() => { setSoloCriticos(false); fetchProductos(); fetchKPIs(); }} className="px-3 py-1 rounded bg-surface2">Refrescar</button>
               </div>
             </div>
           )}
 
           {loading ? <div>Cargando productos...</div> : (
             <table className="min-w-full">
-              <thead className="bg-[#F2F0EB]"><tr>
+              <thead className="bg-surface2"><tr>
                 <th className="px-3 py-2 text-center">Nombre</th>
                 <th className="px-3 py-2 text-center">Stock</th>
                 <th className="px-3 py-2 text-center">Unidad</th>
@@ -347,14 +347,14 @@ export default function InventarioPage() {
                 {productosPagina.map(p => {
                   const esCritico = Number(p.stock_actual || 0) <= Number(p.stock_minimo || 0);
                   return (
-                    <tr key={p.id} className={`${esCritico ? 'bg-red-50 border-red-200' : ''} border-b hover:bg-gray-50`}>
+                    <tr key={p.id} className={`${esCritico ? 'bg-red-50 border-red-200' : ''} border-b hover:bg-surface2`}>
                       <td className={`px-3 py-2 ${esCritico ? 'text-[#D32F2F] font-semibold' : ''}`}>{p.nombre}</td>
                       <td className={`px-3 py-2 ${esCritico ? 'text-[#D32F2F] font-semibold' : ''}`}>{formatNumber(p.stock_actual ?? 0)}</td>
                       <td className={`px-3 py-2 ${esCritico ? 'text-[#D32F2F] font-semibold' : ''}`}>{p.unidad_base}</td>
                       <td className="px-3 py-2 flex gap-2">
                         <button onClick={() => abrirAjuste(p, 'entrada')} className="px-2 py-1 rounded bg-green-100 text-green-800 flex items-center gap-1"><ArrowUpCircle className="w-4 h-4"/> Entrada</button>
                         <button onClick={() => abrirAjuste(p, 'salida')} className="px-2 py-1 rounded bg-red-100 text-red-800 flex items-center gap-1"><ArrowDownCircle className="w-4 h-4"/> Salida</button>
-                        <button onClick={() => abrirAjuste(p, 'ajuste')} className="px-2 py-1 rounded bg-gray-100 text-gray-800">Ajuste</button>
+                        <button onClick={() => abrirAjuste(p, 'ajuste')} className="px-2 py-1 rounded bg-surface2 text-ink">Ajuste</button>
                         <button onClick={() => verMovimientosProducto(p.id)} className="px-2 py-1 rounded bg-blue-100 text-blue-800">Ver movimientos</button>
                       </td>
                     </tr>
@@ -366,23 +366,23 @@ export default function InventarioPage() {
 
           {/* paginación */}
           <div className="mt-3 flex items-center justify-between">
-            <div className="text-sm text-gray-600">Página {pagina} de {totalPaginas} — {productosFiltrados.length} productos</div>
+            <div className="text-sm text-muted">Página {pagina} de {totalPaginas} — {productosFiltrados.length} productos</div>
             <div className="flex gap-2">
-              <button disabled={pagina <= 1} onClick={() => setPagina(p => Math.max(1, p - 1))} className="px-3 py-1 rounded bg-gray-100">Anterior</button>
-              <button disabled={pagina >= totalPaginas} onClick={() => setPagina(p => Math.min(totalPaginas, p + 1))} className="px-3 py-1 rounded bg-gray-100">Siguiente</button>
+              <button disabled={pagina <= 1} onClick={() => setPagina(p => Math.max(1, p - 1))} className="px-3 py-1 rounded bg-surface2">Anterior</button>
+              <button disabled={pagina >= totalPaginas} onClick={() => setPagina(p => Math.min(totalPaginas, p + 1))} className="px-3 py-1 rounded bg-surface2">Siguiente</button>
             </div>
           </div>
         </div>
 
-        <div className="bg-white rounded-xl p-6 shadow">
-          <h2 className="text-xl font-bold text-[#038C65] mb-4">Movimientos recientes</h2>
+        <div className="bg-surface rounded-xl p-6 shadow">
+          <h2 className="text-xl font-bold text-brand-text mb-4">Movimientos recientes</h2>
           <div className="space-y-3" style={{ maxHeight: 520, overflow: 'auto' }}>
-            {movimientos.length === 0 ? <div className="text-gray-500">Sin movimientos</div> : movimientos.map(m => (
+            {movimientos.length === 0 ? <div className="text-muted">Sin movimientos</div> : movimientos.map(m => (
               <div key={m.id} className="border rounded p-3">
                 <div className="text-sm font-medium">{m.producto?.nombre || 'Producto'}</div>
-                <div className="text-xs text-gray-600">{new Date(m.fecha).toLocaleString()}</div>
+                <div className="text-xs text-muted">{new Date(m.fecha).toLocaleString()}</div>
                 <div className="text-sm">Tipo: {m.tipo_movimiento} - Cantidad: {formatNumber(m.cantidad_base ?? 0)}</div>
-                {m.comentario && <div className="text-xs text-gray-700">{m.comentario}</div>}
+                {m.comentario && <div className="text-xs text-ink">{m.comentario}</div>}
               </div>
             ))}
           </div>

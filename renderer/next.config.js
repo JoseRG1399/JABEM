@@ -6,6 +6,8 @@ const nextConfig = {
   images: { unoptimized: true },
   trailingSlash: true,
   reactStrictMode: true,
+  // Permite importar la lógica compartida de /shared (fuera de renderer/), usada también por main/background.ts
+  experimental: { externalDir: true },
   webpack: (config) => config,
 };
 
