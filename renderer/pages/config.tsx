@@ -2,8 +2,9 @@ import React, { useEffect, useState } from "react";
 import apiFetch from "../lib/api";
 import Swal from "sweetalert2";
 import { useRouter } from "next/router";
-import { Palette, Store } from "lucide-react";
+import { DatabaseBackup, Palette, Store } from "lucide-react";
 import AppearancePanel from "../components/AppearancePanel";
+import RespaldosPanel from "../components/RespaldosPanel";
 
 const MONEDAS: { code: string; label: string }[] = [
   { code: "MXN", label: "MXN · Peso mexicano" },
@@ -17,7 +18,7 @@ const MONEDAS: { code: string; label: string }[] = [
   { code: "CRC", label: "CRC · Colón costarricense" },
 ];
 
-type Tab = "tienda" | "apariencia";
+type Tab = "tienda" | "apariencia" | "respaldos";
 
 const inputCls = "w-full rounded-xl border border-line bg-surface px-3 py-2 text-ink focus:border-brand focus:ring-4 focus:ring-brand/15 outline-none";
 const labelCls = "block text-sm font-medium text-brand-text mb-1";
@@ -115,11 +116,14 @@ export default function ConfiguracionPage() {
         <div role="tablist" className="mb-4 inline-flex gap-1 rounded-xl border border-line bg-surface p-1">
           {tabBtn("tienda", "Tienda", Store)}
           {tabBtn("apariencia", "Apariencia", Palette)}
+          {tabBtn("respaldos", "Respaldos", DatabaseBackup)}
         </div>
 
         <div key={tab} className="step-enter rounded-xl border border-line bg-surface p-8 shadow-soft">
           {tab === "apariencia" ? (
             <AppearancePanel />
+          ) : tab === "respaldos" ? (
+            <RespaldosPanel />
           ) : loading ? (
             <p className="text-muted">Cargando...</p>
           ) : (

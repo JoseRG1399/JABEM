@@ -3,6 +3,7 @@ import fs from "fs";
 import { app, BrowserWindow, ipcMain } from "electron";
 import serve from "electron-serve";
 import { createWindow } from "./helpers";
+import { iniciarRespaldos, respaldoAutomatico } from "./respaldos";
 // Use type-only imports to avoid bundling at build time
 import type { PrismaClient as PrismaClientType } from "@prisma/client";
 import bcrypt from "bcryptjs";
@@ -1280,6 +1281,20 @@ function getPrisma(): PrismaClientType {
     if (typeof _resolveDbReady === 'function') _resolveDbReady();
   } catch (e) { /* ignore */ }
 
+  // Respaldos: uno al arrancar, cada pocas horas y al cerrar
+  iniciarRespaldos({
+    dbPath: () => dbPath,
+    getPrisma,
+    PrismaClient: () => loadPrismaRuntime().PrismaClient,
+    esAdmin: async (event) => {
+      if (isProd && !(event.senderFrame?.url || "").startsWith("app://")) return false;
+      const sesion = sesiones.get(event.sender.id);
+      if (!sesion || sesion.debeCambiar) return false;
+      const u = await getPrisma().usuarios.findUnique({ where: { id: sesion.id }, select: { rol: true, activo: true } });
+      return !!u && u.activo && u.rol === "admin";
+    },
+  });
+
   // Ventana principal
   const mainWindow: BrowserWindow = createWindow("main", {
     width: 1000,
@@ -1300,7 +1315,8 @@ function getPrisma(): PrismaClientType {
 })();
 
 app.on("window-all-closed", () => {
-  app.quit();
+  // Respaldo al cerrar, sin dejar la app colgada si tarda demasiado
+  Promise.race([respaldoAutomatico(), new Promise((listo) => setTimeout(listo, 8000))]).finally(() => app.quit());
 });
 
 // Exponer la ruta de DB si la necesitas en renderer
