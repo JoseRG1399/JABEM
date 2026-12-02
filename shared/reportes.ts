@@ -30,6 +30,22 @@ export function dayKey(d: Date): string {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 }
 
+const r2 = (n: number) => Math.round((n + Number.EPSILON) * 100) / 100;
+
+// Importe final (con descuento) de cada línea de una venta, a centavos, de forma que las líneas
+// sumen EXACTAMENTE el total cobrado (venta.total). El residuo de redondeo va a la última línea.
+// Así los reportes cuadran al centavo con lo cobrado y con el corte de caja.
+function finalesPorLinea(venta: any): number[] {
+  const lineas: any[] = venta.detalle || [];
+  const descPct = Number(venta.descuento_porcentaje || 0);
+  const finales = lineas.map((d) => r2(Number(d.subtotal || 0) * (1 - descPct / 100)));
+  if (finales.length > 0) {
+    const resto = r2(Number(venta.total || 0) - finales.reduce((a, b) => a + b, 0));
+    finales[finales.length - 1] = r2(finales[finales.length - 1] + resto);
+  }
+  return finales;
+}
+
 export function agruparVentas(ventas: any[]) {
   const byProduct: Record<string, FilaProducto> = {};
   const byDay: Record<string, DiaAgrupado> = {};
@@ -38,7 +54,6 @@ export function agruparVentas(ventas: any[]) {
   let totalConDescuento = 0;
 
   for (const venta of ventas) {
-    const descPct = Number(venta.descuento_porcentaje || 0);
     const ventaTotal = Number(venta.total || 0);
     totalSinDescuento += Number(venta.subtotal || 0);
     totalConDescuento += ventaTotal;
@@ -51,16 +66,19 @@ export function agruparVentas(ventas: any[]) {
     const dk = dayKey(new Date(venta.fecha));
     if (!byDay[dk]) byDay[dk] = { fecha: dk, ventas: 0, totalSinDescuento: 0, totalConDescuento: 0 };
     byDay[dk].ventas += 1;
+    byDay[dk].totalConDescuento += ventaTotal; // lo cobrado, sin deriva de redondeo
 
+    const finales = finalesPorLinea(venta);
+    let idx = -1;
     for (const d of venta.detalle || []) {
+      idx += 1;
       const cantPres = Number(d.cantidad_presentacion || 0);
       const subtotal = Number(d.subtotal || 0);
-      const subtotalFinal = subtotal * (1 - descPct / 100);
+      const subtotalFinal = finales[idx];
       const factor = Number(d.presentacion?.factor_a_base ?? 1);
       const cantBase = cantPres * factor; // cantidad en unidad base
 
       byDay[dk].totalSinDescuento += subtotal;
-      byDay[dk].totalConDescuento += subtotalFinal;
 
       const key = String(d.producto_id);
       if (!byProduct[key]) {
