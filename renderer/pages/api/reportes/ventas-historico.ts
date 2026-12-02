@@ -26,12 +26,18 @@ export default async function handler(req, res) {
     const endExclusive = new Date(endDate.getFullYear(), endDate.getMonth(), endDate.getDate() + 1, 0, 0, 0, 0);
 
     const ventas = await prisma.ventas.findMany({
-      where: { fecha: { gte: startDate, lt: endExclusive } },
+      where: { fecha: { gte: startDate, lt: endExclusive }, estado: 'completada' },
       include: { detalle: { include: { producto: true, presentacion: true } } },
     });
 
-    const { byDay, byProduct, resumenDescuentos } = agruparVentas(ventas);
+    const { byDay, byProduct, resumenDescuentos, numVentas, porMetodoPago } = agruparVentas(ventas);
     byProduct.sort((a, b) => b.precioFinal * b.cantidad - a.precioFinal * a.cantidad);
+    const canc = await prisma.ventas.aggregate({
+      where: { fecha: { gte: startDate, lt: endExclusive }, estado: 'cancelada' },
+      _count: true,
+      _sum: { total: true },
+    });
+    const cancelaciones = { n: canc._count, total: Number(canc._sum.total || 0) };
 
     return res.status(200).json({
       start: startDate.toISOString(),
@@ -39,6 +45,9 @@ export default async function handler(req, res) {
       byDay,
       byProduct,
       resumenDescuentos,
+      numVentas,
+      porMetodoPago,
+      cancelaciones,
     });
   } catch (error) {
     console.error('Error ventas-historico:', error);

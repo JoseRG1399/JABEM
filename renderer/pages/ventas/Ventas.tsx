@@ -2,7 +2,7 @@ import { useState, useEffect, useRef } from "react";
 import apiFetch from "../../lib/api";
 import Ticket from "../../components/Ticket";
 import Swal from "sweetalert2";
-import { ShoppingCart, Trash2, Plus, Minus, DollarSign, Percent, Weight, Package, Search } from "lucide-react";
+import { ShoppingCart, Trash2, Plus, Minus, DollarSign, Percent, Weight, Package, Search, Banknote, CreditCard, Landmark } from "lucide-react";
 
 interface Producto {
   id: number;
@@ -32,6 +32,13 @@ interface CartItem {
   esVentaPorPeso?: boolean;
 }
 
+// Redondeo a centavos (mitad hacia arriba) sin el error de coma flotante: 29.995 -> 30.00
+function redondearCentavos(n: number): number {
+  const x = Number(n);
+  if (!Number.isFinite(x)) return 0;
+  return Number(Math.round(Number(x.toFixed(8) + 'e2')) + 'e-2');
+}
+
 export default function Ventas() {
   // Estados para el formulario
   const [selectedProduct, setSelectedProduct] = useState<number | "">("");
@@ -52,6 +59,9 @@ export default function Ventas() {
   // Mapa de advertencias de stock por producto: { [productoId]: { disponible, requerido } }
   const [stockWarnings, setStockWarnings] = useState<Record<number, { disponible: number; requerido: number }>>({});
   const [descuentoPorcentaje, setDescuentoPorcentaje] = useState(0);
+  // Cobro
+  const [metodoPago, setMetodoPago] = useState<"efectivo" | "tarjeta" | "transferencia">("efectivo");
+  const [pagoRecibido, setPagoRecibido] = useState(""); // vacío = pago exacto
   const [lastSale, setLastSale] = useState<any>(null);
   const [isTicketOpen, setIsTicketOpen] = useState(false);
   const [empresa, setEmpresa] = useState<any>(null);
@@ -211,8 +221,10 @@ export default function Ventas() {
 
     // Venta por peso (kg)
     if (ventaPorPeso) {
-      if (pesoKg <= 0) {
-        Swal.fire("Atención", "Ingresa un peso válido en kilogramos", "warning");
+      // El servidor acepta hasta 3 decimales (gramos): se redondea aquí para que el cobro coincida
+      const peso = Math.round(pesoKg * 1000) / 1000;
+      if (!(peso >= 0.001)) {
+        Swal.fire("Atención", "Ingresa un peso válido en kilogramos (mínimo 0.001 kg)", "warning");
         return;
       }
 
@@ -223,7 +235,7 @@ export default function Ventas() {
           title: "Producto sin precio por kg",
           html: `
             <p>Este producto no tiene una presentación en kilogramos con factor 1.</p>
-            <p class="text-sm text-gray-600 mt-2">Asegúrate de que el producto tenga una presentación "Kg suelto" con precio definido.</p>
+            <p class="text-sm text-muted mt-2">Asegúrate de que el producto tenga una presentación "Kg suelto" con precio definido.</p>
           `,
         });
         return;
@@ -237,14 +249,14 @@ export default function Ventas() {
         return;
       }
 
-      const subtotal = precioBaseKg * pesoKg;
+      const subtotal = redondearCentavos(precioBaseKg * peso);
 
       setCart([
         ...cart,
         {
           producto,
           presentacion: presentacionKg,
-          cantidad: pesoKg,
+          cantidad: peso,
           subtotal,
           precioBase: precioBaseKg,
           esVentaPorPeso: true,
@@ -265,8 +277,8 @@ export default function Ventas() {
     }
 
     // Venta por presentación normal
-    if (!selectedPresentation || quantity <= 0) {
-      Swal.fire("Atención", "Selecciona una presentación y cantidad válida", "warning");
+    if (!selectedPresentation || quantity <= 0 || !Number.isInteger(quantity)) {
+      Swal.fire("Atención", "Selecciona una presentación y una cantidad entera mayor que 0. Para vender fracciones (por ejemplo 1.5 kg) usa la venta por peso.", "warning");
       return;
     }
 
@@ -311,14 +323,14 @@ export default function Ventas() {
         title: "Error en el precio",
         html: `
           <p>El precio de la presentación "${presentacion.nombre}" no es válido.</p>
-          <p class="text-sm text-gray-600 mt-2">Valor recibido: ${presentacion.precio_unitario}</p>
-          <p class="text-sm text-gray-600">Error: ${error.message}</p>
+          <p class="text-sm text-muted mt-2">Valor recibido: ${presentacion.precio_unitario}</p>
+          <p class="text-sm text-muted">Error: ${error.message}</p>
         `,
       });
       return;
     }
 
-    const subtotal = validatePrice(presentacion.precio_unitario, `presentación ${presentacion.nombre}`) * quantity;
+    const subtotal = redondearCentavos(validatePrice(presentacion.precio_unitario, `presentación ${presentacion.nombre}`) * quantity);
 
     const existingIndex = cart.findIndex(
       (item) => item.presentacion.id === selectedPresentation && !item.esVentaPorPeso
@@ -380,7 +392,7 @@ export default function Ventas() {
     }
 
     newCart[index].cantidad = newQuantity;
-    newCart[index].subtotal = newQuantity * precioUnitario;
+    newCart[index].subtotal = redondearCentavos(newQuantity * precioUnitario);
     
     // Debug
     console.log("🔄 Cantidad actualizada:", {
@@ -438,16 +450,29 @@ export default function Ventas() {
   }, [cart, productsList]);
 
   const calculateSubtotal = () => {
-    return cart.reduce((sum, item) => sum + item.subtotal, 0);
+    return redondearCentavos(cart.reduce((sum, item) => sum + item.subtotal, 0));
   };
 
   const calculateDescuento = () => {
-    return (calculateSubtotal() * descuentoPorcentaje) / 100;
+    return redondearCentavos((calculateSubtotal() * descuentoPorcentaje) / 100);
   };
 
   const calculateTotal = () => {
-    return calculateSubtotal() - calculateDescuento();
+    return redondearCentavos(calculateSubtotal() - calculateDescuento());
   };
+
+  // Cobro en efectivo: total a centavos, cuánto entregó el cliente y cambio
+  const totalCobro = Math.round(calculateTotal() * 100) / 100;
+  const recibidoNum = pagoRecibido === "" ? totalCobro : Number(pagoRecibido);
+  const faltante = metodoPago === "efectivo" ? Math.round((totalCobro - recibidoNum) * 100) / 100 : 0;
+  const cambio = metodoPago === "efectivo" && faltante <= 0 ? Math.round((recibidoNum - totalCobro) * 100) / 100 : 0;
+  const pagoInvalido = metodoPago === "efectivo" && (!Number.isFinite(recibidoNum) || faltante > 0.004);
+  const METODOS = [
+    { key: "efectivo", label: "Efectivo", icon: Banknote },
+    { key: "tarjeta", label: "Tarjeta", icon: CreditCard },
+    { key: "transferencia", label: "Transferencia", icon: Landmark },
+  ] as const;
+  const metodoLabel = METODOS.find((m) => m.key === metodoPago)?.label || "Efectivo";
 
   const handleFinalizeSale = async () => {
     if (cart.length === 0) {
@@ -460,6 +485,11 @@ export default function Ventas() {
       return;
     }
 
+    if (pagoInvalido) {
+      Swal.fire("Pago insuficiente", `El cliente entregó menos del total. Faltan ${formatCurrency(Math.max(faltante, 0))}.`, "warning");
+      return;
+    }
+
     const result = await Swal.fire({
       title: "Confirmar Venta",
       html: `
@@ -467,8 +497,9 @@ export default function Ventas() {
           ${descuentoPorcentaje > 0 ? `<p class="mb-2 text-center"><strong>Subtotal:</strong> ${formatCurrency(calculateSubtotal())}</p>` : ''}
           ${descuentoPorcentaje > 0 ? `<p class="mb-2 text-center"><strong>Descuento (${descuentoPorcentaje}%):</strong> -${formatCurrency(calculateDescuento())}</p>` : ''}
           <p class="mb-2 text-lg text-center"><strong>Total:</strong> ${formatCurrency(calculateTotal())}</p>
-          <p class="mb-2 text-center"><strong>Método de Pago:</strong> Efectivo</p>
-          <p class="text-normal text-gray-600 text-center">¿Deseas procesar esta venta?</p>
+          <p class="mb-2 text-center"><strong>Método de Pago:</strong> ${metodoLabel}</p>
+          ${metodoPago === "efectivo" && pagoRecibido !== "" ? `<p class="mb-2 text-center"><strong>Pagó con:</strong> ${formatCurrency(recibidoNum)} · <strong>Cambio:</strong> ${formatCurrency(cambio)}</p>` : ""}
+          <p class="text-normal text-muted text-center">¿Deseas procesar esta venta?</p>
         </div>
       `,
       icon: "question",
@@ -487,7 +518,8 @@ export default function Ventas() {
     try {
       const saleData = {
         usuario_id: user.id,
-        metodo_pago: "efectivo",
+        metodo_pago: metodoPago,
+        pago_recibido: metodoPago === "efectivo" && pagoRecibido !== "" ? recibidoNum : undefined,
         descuento_porcentaje: descuentoPorcentaje,
         items: cart.map((item) => ({
           presentacion_id: item.presentacion.id,
@@ -509,6 +541,8 @@ export default function Ventas() {
       setLastSale(sale);
       setCart([]);
       setDescuentoPorcentaje(0);
+      setMetodoPago("efectivo");
+      setPagoRecibido("");
       setIsTicketOpen(true);
 
       // Mostrar mensaje de éxito y luego imprimir automáticamente
@@ -564,9 +598,9 @@ export default function Ventas() {
       {/* Panel de selección de productos */}
       <div className="lg:col-span-2 space-y-6">
         {/* Card principal de productos */}
-        <div className="bg-gradient-to-br from-white to-gray-50 rounded-xl shadow-xl p-6 border border-gray-200">
-          <h2 className="text-2xl font-bold text-[#091B26] mb-6 flex items-center gap-3">
-            <div className="p-2 bg-[#038C65] rounded-lg">
+        <div className="bg-gradient-to-br from-surface to-surface2 rounded-xl shadow-xl p-6 border border-line">
+          <h2 className="text-2xl font-bold text-ink mb-6 flex items-center gap-3">
+            <div className="p-2 bg-brand rounded-lg">
               <ShoppingCart className="w-6 h-6 text-white" />
             </div>
             Agregar Productos
@@ -575,11 +609,11 @@ export default function Ventas() {
           <div className="space-y-5">
             {/* Buscador de producto */}
             <div className="relative" ref={searchRef}>
-              <label className="block text-sm font-semibold text-gray-700 mb-2">
+              <label className="block text-sm font-semibold text-ink mb-2">
                 Buscar Producto
               </label>
               <div className="relative">
-                <Search className="absolute left-3 top-1/2 transform -translate-y-1/2 w-5 h-5 text-gray-400" />
+                <Search className="absolute left-3 top-1/2 transform -translate-y-1/2 w-5 h-5 text-muted" />
                 <input
                   type="text"
                   value={searchTerm}
@@ -595,7 +629,7 @@ export default function Ventas() {
                   onFocus={() => setShowDropdown(true)}
                   onKeyDown={handleKeyDown}
                   placeholder="Busca por nombre o categoría..."
-                  className="w-full pl-10 pr-4 py-3 border-2 border-gray-300 rounded-xl focus:ring-2 focus:ring-[#038C65] focus:border-[#038C65] transition-all bg-white"
+                  className="w-full pl-10 pr-4 py-3 border-2 border-line rounded-xl focus:ring-2 focus:ring-brand focus:border-brand transition-all bg-surface"
                   autoComplete="off"
                 />
                 {selectedProduct && (
@@ -607,7 +641,7 @@ export default function Ventas() {
                       setSelectedPresentation("");
                       setShowDropdown(false);
                     }}
-                    className="absolute right-3 top-1/2 transform -translate-y-1/2 text-gray-400 hover:text-gray-600"
+                    className="absolute right-3 top-1/2 transform -translate-y-1/2 text-muted hover:text-muted"
                   >
                     ×
                   </button>
@@ -616,19 +650,19 @@ export default function Ventas() {
 
               {/* Dropdown de resultados */}
               {showDropdown && searchTerm && filteredProducts.length > 0 && (
-                <div className="absolute z-10 w-full mt-1 bg-white border-2 border-gray-300 rounded-xl shadow-lg max-h-60 overflow-y-auto">
+                <div className="absolute z-10 w-full mt-1 bg-surface border-2 border-line rounded-xl shadow-lg max-h-60 overflow-y-auto">
                   {filteredProducts.map((producto, index) => (
                     <button
                       key={producto.id}
                       type="button"
                       onClick={() => selectProduct(producto)}
-                      className={`w-full text-left px-4 py-3 transition-colors border-b border-gray-200 last:border-b-0 ${index === selectedIndex
-                          ? "bg-[#038C65] text-white"
-                          : "hover:bg-[#038C65] hover:text-white"
+                      className={`w-full text-left px-4 py-3 transition-colors border-b border-line last:border-b-0 ${index === selectedIndex
+                          ? "bg-brand text-white"
+                          : "hover:bg-brand hover:text-white"
                         }`}
                     >
                       <div className="font-semibold">{producto.nombre}</div>
-                      <div className={`text-xs ${index === selectedIndex ? "text-white" : "text-gray-500"
+                      <div className={`text-xs ${index === selectedIndex ? "text-white" : "text-muted"
                         }`}>
                         {producto.categoria?.nombre || 'Sin categoría'}
                       </div>
@@ -638,7 +672,7 @@ export default function Ventas() {
               )}
 
               {showDropdown && searchTerm && filteredProducts.length === 0 && (
-                <div className="absolute z-10 w-full mt-1 bg-white border-2 border-gray-300 rounded-xl shadow-lg p-4 text-center text-gray-500">
+                <div className="absolute z-10 w-full mt-1 bg-surface border-2 border-line rounded-xl shadow-lg p-4 text-center text-muted">
                   No se encontraron productos
                 </div>
               )}
@@ -648,7 +682,7 @@ export default function Ventas() {
             {selectedProduct && selectedProductData?.unidad_base === "kg" && (
               <div className="bg-blue-50 border-2 border-blue-200 rounded-xl p-4">
                 <div className="flex items-center justify-between mb-3">
-                  <label className="flex items-center gap-2 text-sm font-semibold text-gray-700">
+                  <label className="flex items-center gap-2 text-sm font-semibold text-ink">
                     <Weight className="w-5 h-5 text-blue-600" />
                     Vender por peso (tanto)
                   </label>
@@ -661,11 +695,11 @@ export default function Ventas() {
                       setCantidadDinero(0);
                       setModoPorDinero(false);
                     }}
-                    className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors ${ventaPorPeso ? "bg-[#038C65]" : "bg-gray-300"
+                    className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors ${ventaPorPeso ? "bg-brand" : "bg-line"
                       }`}
                   >
                     <span
-                      className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform ${ventaPorPeso ? "translate-x-6" : "translate-x-1"
+                      className={`inline-block h-4 w-4 transform rounded-full bg-surface transition-transform ${ventaPorPeso ? "translate-x-6" : "translate-x-1"
                         }`}
                     />
                   </button>
@@ -675,7 +709,7 @@ export default function Ventas() {
                 {ventaPorPeso && (
                   <div className="bg-purple-50 border-2 border-purple-200 rounded-xl p-3 mb-3">
                     <div className="flex items-center justify-center gap-3">
-                      <div className={`flex items-center gap-2 transition-all ${!modoPorDinero ? "text-[#038C65] font-bold" : "text-gray-500"
+                      <div className={`flex items-center gap-2 transition-all ${!modoPorDinero ? "text-brand-text font-bold" : "text-muted"
                         }`}>
                         <Weight className="w-4 h-4" />
                         <span className="text-xs font-semibold">Peso</span>
@@ -687,21 +721,21 @@ export default function Ventas() {
                           setPesoKg(0);
                           setCantidadDinero(0);
                         }}
-                        className={`relative inline-flex h-5 w-9 items-center rounded-full transition-colors ${modoPorDinero ? "bg-gray-300" : "bg-[#038C65]"
+                        className={`relative inline-flex h-5 w-9 items-center rounded-full transition-colors ${modoPorDinero ? "bg-line" : "bg-brand"
                           }`}
                       >
                         <span
-                          className={`inline-block h-3 w-3 transform rounded-full bg-white transition-transform ${modoPorDinero ? "translate-x-5" : "translate-x-1"
+                          className={`inline-block h-3 w-3 transform rounded-full bg-surface transition-transform ${modoPorDinero ? "translate-x-5" : "translate-x-1"
                             }`}
                         />
                       </button>
-                      <div className={`flex items-center gap-2 transition-all ${modoPorDinero ? "text-purple-600 font-bold" : "text-gray-500"
+                      <div className={`flex items-center gap-2 transition-all ${modoPorDinero ? "text-purple-600 font-bold" : "text-muted"
                         }`}>
                         <DollarSign className="w-4 h-4" />
                         <span className="text-xs font-semibold">Dinero</span>
                       </div>
                     </div>
-                    <p className="text-xs text-gray-600 mt-2 text-center">
+                    <p className="text-xs text-muted mt-2 text-center">
                       {modoPorDinero
                         ? "Ingresa el dinero y se calculará el peso automáticamente"
                         : "Ingresa el peso en kilogramos"}
@@ -710,11 +744,11 @@ export default function Ventas() {
                 )}
 
                 {getPrecioBaseKg(selectedProductData) > 0 ? (
-                  <div className="bg-white rounded-lg p-2">
-                    <p className="text-xs text-gray-600">
+                  <div className="bg-surface rounded-lg p-2">
+                    <p className="text-xs text-muted">
                       Precio base (Kg suelto):
                     </p>
-                    <p className="text-lg font-bold text-[#038C65]">
+                    <p className="text-lg font-bold text-brand-text">
                       {formatCurrency(getPrecioBaseKg(selectedProductData))} / kg
                     </p>
                     {ventaPorPeso && (
@@ -740,7 +774,7 @@ export default function Ventas() {
                 {/* Input según el modo seleccionado */}
                 {modoPorDinero ? (
                   <div>
-                    <label className="block text-sm font-semibold text-gray-700 mb-2 flex items-center gap-2">
+                    <label className="block text-sm font-semibold text-ink mb-2 flex items-center gap-2">
                       <DollarSign className="w-4 h-4" />
                       Cantidad de Dinero
                     </label>
@@ -758,16 +792,16 @@ export default function Ventas() {
                         }
                       }}
                       placeholder="Ej: 100"
-                      className="w-full px-4 py-3 border-2 border-gray-300 rounded-xl focus:ring-2 focus:ring-purple-500 focus:border-purple-500 transition-all"
+                      className="w-full px-4 py-3 border-2 border-line rounded-xl focus:ring-2 focus:ring-purple-500 focus:border-purple-500 transition-all"
                     />
                     {cantidadDinero > 0 && (
-                      <div className="mt-2 bg-white rounded-lg p-3 border border-purple-200">
-                        <p className="text-sm text-gray-600">
+                      <div className="mt-2 bg-surface rounded-lg p-3 border border-purple-200">
+                        <p className="text-sm text-muted">
                           Peso calculado: <span className="font-bold text-purple-600">
-                            {pesoKg.toFixed(2)} kg
+                            {(Math.round(pesoKg * 1000) / 1000).toFixed(3)} kg
                           </span>
                         </p>
-                        <p className="text-xs text-gray-500 mt-1">
+                        <p className="text-xs text-muted mt-1">
                           Precio base: {formatCurrency(getPrecioBaseKg(selectedProductData))} / kg
                         </p>
                       </div>
@@ -775,7 +809,7 @@ export default function Ventas() {
                   </div>
                 ) : (
                   <div>
-                    <label className="block text-sm font-semibold text-gray-700 mb-2 flex items-center gap-2">
+                    <label className="block text-sm font-semibold text-ink mb-2 flex items-center gap-2">
                       <Weight className="w-4 h-4" />
                       Peso en Kilogramos
                     </label>
@@ -786,11 +820,11 @@ export default function Ventas() {
                       value={pesoKg || ""}
                       onChange={(e) => setPesoKg(parseFloat(e.target.value) || 0)}
                       placeholder="Ej: 2.5"
-                      className="w-full px-4 py-3 border-2 border-gray-300 rounded-xl focus:ring-2 focus:ring-[#038C65] focus:border-[#038C65] transition-all"
+                      className="w-full px-4 py-3 border-2 border-line rounded-xl focus:ring-2 focus:ring-brand focus:border-brand transition-all"
                     />
                     {pesoKg > 0 && (
-                      <p className="mt-2 text-sm text-gray-600">
-                        Subtotal: <span className="font-bold text-[#038C65]">
+                      <p className="mt-2 text-sm text-muted">
+                        Subtotal: <span className="font-bold text-brand-text">
                           {formatCurrency(getPrecioBaseKg(selectedProductData) * pesoKg)}
                         </span>
                       </p>
@@ -802,7 +836,7 @@ export default function Ventas() {
               <>
                 {/* Selector de presentación */}
                 <div>
-                  <label className="block text-sm font-semibold text-gray-700 mb-2 flex items-center gap-2">
+                  <label className="block text-sm font-semibold text-ink mb-2 flex items-center gap-2">
                     <Package className="w-4 h-4" />
                     Presentación
                   </label>
@@ -810,7 +844,7 @@ export default function Ventas() {
                     value={selectedPresentation}
                     onChange={(e) => setSelectedPresentation(Number(e.target.value) || "")}
                     disabled={!selectedProduct}
-                    className="w-full px-4 py-3 border-2 border-gray-300 rounded-xl focus:ring-2 focus:ring-[#038C65] focus:border-[#038C65] transition-all disabled:bg-gray-100 disabled:cursor-not-allowed"
+                    className="w-full px-4 py-3 border-2 border-line rounded-xl focus:ring-2 focus:ring-brand focus:border-brand transition-all disabled:bg-surface2 disabled:cursor-not-allowed"
                   >
                     <option value="">Selecciona una presentación</option>
                     {availablePresentations.map((presentacion) => {
@@ -832,7 +866,7 @@ export default function Ventas() {
 
                 {/* Cantidad */}
                 <div>
-                  <label className="block text-sm font-semibold text-gray-700 mb-2">
+                  <label className="block text-sm font-semibold text-ink mb-2">
                     Cantidad
                   </label>
                   <input
@@ -841,7 +875,7 @@ export default function Ventas() {
                     min="1"
                     value={quantity}
                     onChange={(e) => setQuantity(Math.max(1, parseInt(e.target.value) || 1))}
-                    className="w-full px-4 py-3 border-2 border-gray-300 rounded-xl focus:ring-2 focus:ring-[#038C65] focus:border-[#038C65] transition-all"
+                    className="w-full px-4 py-3 border-2 border-line rounded-xl focus:ring-2 focus:ring-brand focus:border-brand transition-all"
                   />
                 </div>
               </>
@@ -850,7 +884,7 @@ export default function Ventas() {
             {/* Botón agregar */}
             <button
               onClick={addToCart}
-              className="w-full px-6 py-4 bg-gradient-to-r from-[#038C65] to-[#026B4E] text-white rounded-xl hover:shadow-lg hover:scale-[1.02] transition-all font-bold text-lg flex items-center justify-center gap-2"
+              className="w-full px-6 py-4 bg-gradient-to-r from-brand to-brand-hover text-white rounded-xl hover:shadow-lg hover:scale-[1.02] transition-all font-bold text-lg flex items-center justify-center gap-2"
             >
               <Plus className="w-6 h-6" />
               Agregar al Carrito
@@ -860,14 +894,14 @@ export default function Ventas() {
       </div>
 
       {/* Panel del carrito */}
-      <div className="bg-gradient-to-br from-white to-gray-50 rounded-xl shadow-xl p-6 border border-gray-200 sticky top-6">
+      <div className="bg-gradient-to-br from-surface to-surface2 rounded-xl shadow-xl p-6 border border-line sticky top-6">
         <div className="flex items-center justify-between mb-6">
-          <h2 className="text-2xl font-bold text-[#091B26] flex items-center gap-2">
-            <ShoppingCart className="w-6 h-6 text-[#038C65]" />
+          <h2 className="text-2xl font-bold text-ink flex items-center gap-2">
+            <ShoppingCart className="w-6 h-6 text-brand-text" />
             Carrito
           </h2>
           {cart.length > 0 && (
-            <span className="px-3 py-1 bg-[#038C65] text-white rounded-full text-sm font-bold">
+            <span className="px-3 py-1 bg-brand text-white rounded-full text-sm font-bold">
               {cart.length}
             </span>
           )}
@@ -877,19 +911,19 @@ export default function Ventas() {
         <div className="space-y-3 mb-4 max-h-[350px] overflow-y-auto pr-2 custom-scrollbar">
           {cart.length === 0 ? (
             <div className="text-center py-12">
-              <ShoppingCart className="w-16 h-16 text-gray-300 mx-auto mb-3" />
-              <p className="text-gray-400 font-medium">Carrito vacío</p>
+              <ShoppingCart className="w-16 h-16 text-muted mx-auto mb-3" />
+              <p className="text-muted font-medium">Carrito vacío</p>
             </div>
           ) : (
             cart.map((item, index) => (
               <div
                 key={index}
-                className={`${stockWarnings[item.producto.id] ? 'border-red-400 bg-red-50 hover:shadow-md' : 'border-gray-200 bg-white hover:shadow-md'} border-2 rounded-xl p-4 space-y-3 transition-shadow`}
+                className={`${stockWarnings[item.producto.id] ? 'border-red-400 bg-red-50 hover:shadow-md' : 'border-line bg-surface hover:shadow-md'} border-2 rounded-xl p-4 space-y-3 transition-shadow`}
               >
                 <div className="flex justify-between items-start">
                   <div className="flex-1">
-                    <p className="font-bold text-sm text-[#091B26]">{item.producto.nombre}</p>
-                    <p className="text-xs text-gray-500 flex items-center gap-1 mt-1">
+                    <p className="font-bold text-sm text-ink">{item.producto.nombre}</p>
+                    <p className="text-xs text-muted flex items-center gap-1 mt-1">
                       {item.esVentaPorPeso ? (
                         <>
                           <Weight className="w-3 h-3" />
@@ -916,26 +950,26 @@ export default function Ventas() {
                     <div className="flex items-center gap-2">
                       <button
                         onClick={() => updateQuantity(index, -1)}
-                        className="p-1.5 bg-gray-200 rounded-lg hover:bg-gray-300 transition-colors"
+                        className="p-1.5 bg-line rounded-lg hover:bg-muted/30 transition-colors"
                       >
                         <Minus className="w-3 h-3" />
                       </button>
-                      <span className="text-sm font-bold w-10 text-center bg-gray-100 py-1 rounded">
+                      <span className="text-sm font-bold w-10 text-center bg-surface2 py-1 rounded">
                         {item.cantidad}
                       </span>
                       <button
                         onClick={() => updateQuantity(index, 1)}
-                        className="p-1.5 bg-gray-200 rounded-lg hover:bg-gray-300 transition-colors"
+                        className="p-1.5 bg-line rounded-lg hover:bg-muted/30 transition-colors"
                       >
                         <Plus className="w-3 h-3" />
                       </button>
                     </div>
                   ) : (
-                    <span className="text-sm font-medium text-gray-600">
-                      {item.cantidad.toFixed(2)} kg
+                    <span className="text-sm font-medium text-muted">
+                      {item.cantidad.toFixed(3).replace(/0+$/, "").replace(/\.$/, "")} kg
                     </span>
                   )}
-                  <span className="text-sm font-bold text-[#038C65]">
+                  <span className="text-sm font-bold text-brand-text">
                     {formatCurrency(item.subtotal)}
                   </span>
                 </div>
@@ -953,7 +987,7 @@ export default function Ventas() {
         {/* Descuento */}
         {cart.length > 0 && (
           <div className="mb-4 bg-yellow-50 border-2 border-yellow-200 rounded-xl p-4">
-            <label className="block text-sm font-semibold text-gray-700 mb-2 flex items-center gap-2">
+            <label className="block text-sm font-semibold text-ink mb-2 flex items-center gap-2">
               <Percent className="w-4 h-4 text-yellow-600" />
               Descuento (%)
             </label>
@@ -980,8 +1014,8 @@ export default function Ventas() {
 
         {/* Resumen de totales */}
         {cart.length > 0 && (
-          <div className="border-t-2 border-gray-300 pt-4 mb-4 space-y-2">
-            <div className="flex justify-between items-center text-sm text-gray-600">
+          <div className="border-t-2 border-line pt-4 mb-4 space-y-2">
+            <div className="flex justify-between items-center text-sm text-muted">
               <span>Subtotal:</span>
               <span className="font-semibold">{formatCurrency(calculateSubtotal())}</span>
             </div>
@@ -991,28 +1025,78 @@ export default function Ventas() {
                 <span className="font-semibold">-{formatCurrency(calculateDescuento())}</span>
               </div>
             )}
-            <div className="flex justify-between items-center text-2xl font-bold pt-2 border-t border-gray-200">
-              <span className="text-[#091B26]">Total:</span>
-              <span className="text-[#038C65]">{formatCurrency(calculateTotal())}</span>
+            <div className="flex justify-between items-center text-2xl font-bold pt-2 border-t border-line">
+              <span className="text-ink">Total:</span>
+              <span className="text-brand-text">{formatCurrency(calculateTotal())}</span>
             </div>
           </div>
         )}
 
-        {/* Método de pago fijo */}
+        {/* Método de pago */}
         {cart.length > 0 && (
-          <div className="mb-4 bg-green-50 border-2 border-green-200 rounded-xl p-3">
-            <p className="text-sm font-semibold text-gray-700 flex items-center gap-2">
+          <div className="mb-4 bg-green-50 border-2 border-green-200 rounded-xl p-3 space-y-3">
+            <p className="text-sm font-semibold text-ink flex items-center gap-2">
               <DollarSign className="w-4 h-4 text-green-600" />
-              Método de Pago: <span className="text-green-700">Efectivo</span>
+              Método de pago
             </p>
+            <div className="grid grid-cols-3 gap-2">
+              {METODOS.map(({ key, label, icon: Icon }) => (
+                <button
+                  key={key}
+                  type="button"
+                  onClick={() => { setMetodoPago(key); setPagoRecibido(""); }}
+                  aria-pressed={metodoPago === key}
+                  className={`flex flex-col items-center gap-1 rounded-lg border-2 px-2 py-2 text-xs font-semibold ${metodoPago === key ? "border-brand bg-brand text-white" : "border-line bg-surface text-ink hover:bg-surface2"}`}
+                >
+                  <Icon className="w-5 h-5" />
+                  {label}
+                </button>
+              ))}
+            </div>
+
+            {metodoPago === "efectivo" && (
+              <div className="space-y-2">
+                <label className="block text-sm font-semibold text-ink" htmlFor="pago-recibido">¿Con cuánto paga el cliente?</label>
+                <input
+                  id="pago-recibido"
+                  type="number"
+                  min="0"
+                  step="0.01"
+                  inputMode="decimal"
+                  value={pagoRecibido}
+                  onChange={(e) => setPagoRecibido(e.target.value)}
+                  placeholder={`Exacto (${formatCurrency(totalCobro)})`}
+                  className="w-full px-4 py-2 border-2 border-line rounded-lg focus:ring-2 focus:ring-brand/30 focus:border-brand transition-all"
+                />
+                <div className="flex flex-wrap gap-2">
+                  <button type="button" onClick={() => setPagoRecibido("")} className="rounded-full border border-line bg-surface px-3 py-1 text-xs font-medium text-ink hover:bg-surface2">Exacto</button>
+                  {[50, 100, 200, 500, 1000].filter((v) => v >= totalCobro).slice(0, 4).map((v) => (
+                    <button key={v} type="button" onClick={() => setPagoRecibido(String(v))} className="rounded-full border border-line bg-surface px-3 py-1 text-xs font-medium text-ink hover:bg-surface2">{formatCurrency(v)}</button>
+                  ))}
+                </div>
+                {pagoRecibido !== "" && (
+                  pagoInvalido ? (
+                    <p className="text-sm font-semibold text-red-600">Faltan {formatCurrency(Math.max(faltante, 0))}</p>
+                  ) : (
+                    <p className="flex justify-between text-lg font-bold text-green-700">
+                      <span>Cambio:</span>
+                      <span>{formatCurrency(cambio)}</span>
+                    </p>
+                  )
+                )}
+              </div>
+            )}
+            {metodoPago !== "efectivo" && (
+              <p className="text-xs text-muted">Cobra {formatCurrency(totalCobro)} en la terminal o confirma la transferencia antes de finalizar.</p>
+            )}
           </div>
         )}
 
         {/* Botón finalizar venta */}
         <button
           onClick={handleFinalizeSale}
-          disabled={cart.length === 0 || loading}
-          className="w-full px-6 py-4 bg-gradient-to-r from-[#038C65] to-[#026B4E] text-white rounded-xl hover:shadow-xl hover:scale-[1.02] transition-all font-bold text-lg disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:scale-100 flex items-center justify-center gap-2"
+          disabled={cart.length === 0 || loading || pagoInvalido}
+          className="w-full px-6 py-4 bg-gradient-to-r from-brand to-brand-hover text-white rounded-xl hover:shadow-xl hover:scale-[1.02] transition-all font-bold text-lg disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:scale-100 flex items-center justify-center gap-2"
         >
           <DollarSign className="w-6 h-6" />
           {loading ? "Procesando..." : "Finalizar Venta"}

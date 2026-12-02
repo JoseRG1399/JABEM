@@ -5,22 +5,23 @@ import Swal from "sweetalert2";
 interface TicketProps {
   sale?: any; // puede venir undefined
   onClose: () => void;
+  autoPrint?: boolean; // imprime al abrir (venta recién cobrada); en reimpresión es false
   empresa?: { nombre_empresa: string; direccion: string; telefono: string; rfc?: string; moneda?: string };
 }
 
-export default function Ticket({ sale, onClose, empresa }: TicketProps) {
+export default function Ticket({ sale, onClose, empresa, autoPrint = true }: TicketProps) {
   const ticketRef = useRef<HTMLDivElement>(null);
   const [hasAutoPrinted, setHasAutoPrinted] = useState(false);
 
   useEffect(() => {
-    if (sale && !hasAutoPrinted) {
+    if (autoPrint && sale && !hasAutoPrinted) {
       const t = setTimeout(() => {
         handlePrint();
         setHasAutoPrinted(true);
       }, 500);
       return () => clearTimeout(t);
     }
-  }, [hasAutoPrinted, sale]);
+  }, [hasAutoPrinted, sale, autoPrint]);
 
   // Si no hay sale, no renderiza nada (después de los hooks para respetar su orden)
   if (!sale) return null;
@@ -88,11 +89,11 @@ export default function Ticket({ sale, onClose, empresa }: TicketProps) {
 
   return (
     <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4">
-      <div className="bg-white rounded-lg shadow-xl max-w-md w-full max-h-[90vh] overflow-y-auto">
+      <div className="bg-surface rounded-lg shadow-xl max-w-md w-full max-h-[90vh] overflow-y-auto">
         <div className="p-6">
           <div className="flex justify-between items-center mb-4">
-            <h2 className="text-2xl font-bold text-[#091B26]">Ticket de Venta</h2>
-            <button onClick={onClose} className="text-gray-500 hover:text-gray-700 text-2xl">×</button>
+            <h2 className="text-2xl font-bold text-ink">Ticket de Venta</h2>
+            <button onClick={onClose} className="text-muted hover:text-ink text-2xl">×</button>
           </div>
 
           <div ref={ticketRef} className="ticket-content">
@@ -102,6 +103,10 @@ export default function Ticket({ sale, onClose, empresa }: TicketProps) {
               {empresa?.telefono ? <p>Tel: {empresa.telefono}</p> : null}
               {empresa?.rfc ? <p>RFC: {empresa.rfc}</p> : null}
             </div>
+
+            {sale?.estado === "cancelada" && (
+              <p style={{ textAlign: "center", fontWeight: "bold", fontSize: "14px", border: "2px solid #000", padding: "4px", margin: "6px 0" }}>*** VENTA CANCELADA ***</p>
+            )}
 
             <div className="ticket-info">
               <p><strong>Folio:</strong> #{sale?.id ?? ""}</p>
@@ -128,7 +133,7 @@ export default function Ticket({ sale, onClose, empresa }: TicketProps) {
                     </div>
                   </div>
                 ))
-              ) : (<div className="text-sm text-gray-500">Sin productos</div>)}
+              ) : (<div className="text-sm text-muted">Sin productos</div>)}
             </div>
 
             <div className="ticket-total">
@@ -148,6 +153,18 @@ export default function Ticket({ sale, onClose, empresa }: TicketProps) {
                 <span>TOTAL:</span>
                 <span>{formatCurrency(Number(sale?.total ?? 0))}</span>
               </div>
+              {sale?.pago_recibido != null && Number(sale.pago_recibido) > 0 && (
+                <>
+                  <div className="total-row" style={{ fontSize: '12px', fontWeight: 'normal' }}>
+                    <span>Pagó con:</span>
+                    <span>{formatCurrency(Number(sale.pago_recibido))}</span>
+                  </div>
+                  <div className="total-row" style={{ fontSize: '12px' }}>
+                    <span>Cambio:</span>
+                    <span>{formatCurrency(Number(sale.cambio ?? 0))}</span>
+                  </div>
+                </>
+              )}
             </div>
 
             <div className="ticket-footer">
@@ -157,10 +174,10 @@ export default function Ticket({ sale, onClose, empresa }: TicketProps) {
           </div>
 
           <div className="mt-6 flex gap-3">
-            <button onClick={handlePrintCopy} className="flex-1 px-4 py-2 bg-[#038C65] text-white rounded-lg hover:brightness-110 transition-all">
+            <button onClick={handlePrintCopy} className="flex-1 px-4 py-2 bg-brand text-white rounded-lg hover:brightness-110 transition-all">
               Imprimir Copia
             </button>
-            <button onClick={onClose} className="flex-1 px-4 py-2 bg-gray-200 text-gray-800 rounded-lg hover:bg-gray-300 transition-all">
+            <button onClick={onClose} className="flex-1 px-4 py-2 bg-line text-ink rounded-lg hover:bg-muted/30 transition-all">
               Cerrar
             </button>
           </div>

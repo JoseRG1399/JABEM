@@ -4,6 +4,7 @@ import React, { useState, useEffect } from "react";
 import apiFetch from '../lib/api';
 import Swal from "sweetalert2";
 import { Edit, Power, Trash2, Eye, Plus } from "lucide-react";
+import ProductWizard from "../components/ProductWizard";
 
 interface Presentacion {
   id: number;
@@ -280,40 +281,49 @@ export default function GestorProductosMenuPage() {
     });
   }
 
+  // Asistente paso a paso
+  const [wizard, setWizard] = useState<null | { mode: "nuevo" | "presentaciones"; productoId?: number }>(null);
+  const [categorias, setCategorias] = useState<any[]>([]);
+  const cargarCategorias = async () => {
+    const r = await apiFetch('/api/productRegister/categorias-listar');
+    setCategorias(r.ok && Array.isArray(r.data) ? r.data : []);
+  };
+  useEffect(() => { cargarCategorias(); }, []);
+
   return (
-    <div className="min-h-screen bg-[#091B26] p-6">
+    <div className="min-h-screen bg-app p-6">
       <button
         onClick={() => window.location.href = "/menuPrincipal"}
-        className="mb-4 px-4 py-2 rounded-xl bg-[#038C65] text-white font-semibold shadow hover:bg-[#027857]"
+        className="mb-4 px-4 py-2 rounded-xl bg-brand text-white font-semibold shadow hover:bg-brand-hover"
       >
         ← Volver al menú principal
       </button>
 
       <div className="mx-auto max-w-7xl">
-        <h1 className="text-2xl font-bold text-[#038C65] mb-6">Gestor de Presentaciones de Productos</h1>
+        <h1 className="text-2xl font-bold text-brand-text mb-6">Gestor de Presentaciones de Productos</h1>
 
         {/* Barra de búsqueda */}
-        <div className="bg-white rounded-xl shadow p-6 mb-6">
+        <div className="bg-surface rounded-xl shadow p-6 mb-6">
           <div className="flex flex-col md:flex-row gap-4 items-center justify-between">
             <input
               type="text"
               value={busqueda}
               onChange={(e) => { setBusqueda(e.target.value); setPagina(1); }}
               placeholder="Buscar por nombre de presentación, producto o categoría..."
-              className="flex-1 rounded-xl border px-4 py-2 text-black bg-white"
+              className="flex-1 rounded-xl border px-4 py-2 text-ink bg-surface"
             />
             <div className="flex gap-3">
               <button
-                onClick={() => window.location.href = '/alta-productos'}
-                className="px-4 py-2 rounded-xl bg-[#0EA5A5] text-white font-semibold shadow hover:opacity-90"
-                title="Ir a alta de productos"
+                onClick={() => setWizard({ mode: 'nuevo' })}
+                className="px-4 py-2 rounded-xl bg-accent text-white font-semibold shadow hover:opacity-90"
+                title="Crear un producto nuevo paso a paso"
               >
                 + Nuevo producto
               </button>
               <button
                 onClick={fetchPresentaciones}
                 disabled={loading}
-                className="px-4 py-2 rounded-xl bg-[#038C65] text-white font-semibold shadow hover:bg-[#027857] disabled:opacity-60"
+                className="px-4 py-2 rounded-xl bg-brand text-white font-semibold shadow hover:bg-brand-hover disabled:opacity-60"
               >
                 {loading ? 'Cargando...' : 'Actualizar'}
               </button>
@@ -322,52 +332,52 @@ export default function GestorProductosMenuPage() {
         </div>
 
         {/* Tabla de presentaciones */}
-        <div className="bg-white rounded-xl shadow overflow-hidden">
+        <div className="bg-surface rounded-xl shadow overflow-hidden">
           <div className="overflow-x-auto">
             <table className="min-w-full">
-              <thead className="bg-[#F2F0EB]">
+              <thead className="bg-surface2">
                 <tr>
-                  <th className="px-4 py-3 text-left text-[#038C65] font-semibold">Producto</th>
-                  <th className="px-4 py-3 text-left text-[#038C65] font-semibold">
+                  <th className="px-4 py-3 text-left text-brand-text font-semibold">Producto</th>
+                  <th className="px-4 py-3 text-left text-brand-text font-semibold">
                     Presentación
-                    <button type="button" onClick={() => mostrarAyuda('presentacion')} className="ml-2 text-sm bg-[#0EA5A5] text-white px-2 py-0.5 rounded">?</button>
+                    <button type="button" onClick={() => mostrarAyuda('presentacion')} className="ml-2 text-sm bg-accent text-white px-2 py-0.5 rounded">?</button>
                   </th>
-                  <th className="px-4 py-3 text-left text-[#038C65] font-semibold">Categoría</th>
-                  <th className="px-4 py-3 text-left text-[#038C65] font-semibold">Unidad</th>
-                  <th className="px-4 py-3 text-left text-[#038C65] font-semibold">
+                  <th className="px-4 py-3 text-left text-brand-text font-semibold">Categoría</th>
+                  <th className="px-4 py-3 text-left text-brand-text font-semibold">Unidad</th>
+                  <th className="px-4 py-3 text-left text-brand-text font-semibold">
                     Factor Base
-                    <button type="button" onClick={() => mostrarAyuda('factor')} className="ml-2 text-sm bg-[#0EA5A5] text-white px-2 py-0.5 rounded">?</button>
+                    <button type="button" onClick={() => mostrarAyuda('factor')} className="ml-2 text-sm bg-accent text-white px-2 py-0.5 rounded">?</button>
                   </th>
-                  <th className="px-4 py-3 text-left text-[#038C65] font-semibold">Precio</th>
-                  <th className="px-4 py-3 text-left text-[#038C65] font-semibold">Estado</th>
-                  <th className="px-4 py-3 text-left text-[#038C65] font-semibold">
+                  <th className="px-4 py-3 text-left text-brand-text font-semibold">Precio</th>
+                  <th className="px-4 py-3 text-left text-brand-text font-semibold">Estado</th>
+                  <th className="px-4 py-3 text-left text-brand-text font-semibold">
                     Default
-                    <button type="button" onClick={() => mostrarAyuda('default')} className="ml-2 text-sm bg-[#0EA5A5] text-white px-2 py-0.5 rounded">?</button>
+                    <button type="button" onClick={() => mostrarAyuda('default')} className="ml-2 text-sm bg-accent text-white px-2 py-0.5 rounded">?</button>
                   </th>
-                  <th className="px-4 py-3 text-center text-[#038C65] font-semibold">Acciones</th>
+                  <th className="px-4 py-3 text-center text-brand-text font-semibold">Acciones</th>
                 </tr>
               </thead>
               <tbody>
                 {loading ? (
                   <tr>
-                    <td colSpan={9} className="px-4 py-8 text-center text-gray-500">
+                    <td colSpan={9} className="px-4 py-8 text-center text-muted">
                       Cargando presentaciones...
                     </td>
                   </tr>
                 ) : presentacionesPagina.length === 0 ? (
                   <tr>
-                    <td colSpan={9} className="px-4 py-8 text-center text-gray-500">
+                    <td colSpan={9} className="px-4 py-8 text-center text-muted">
                       {busqueda ? 'No se encontraron presentaciones que coincidan con la búsqueda' : 'No hay presentaciones registradas'}
                     </td>
                   </tr>
                 ) : (
                   presentacionesPagina.map((presentacion) => (
-                    <tr key={presentacion.id} className="border-b hover:bg-gray-50">
+                    <tr key={presentacion.id} className="border-b hover:bg-surface2">
                       <td className="px-4 py-3">{presentacion.producto.nombre}</td>
                       <td className="px-4 py-3">
                         <div className="font-medium">{presentacion.nombre}</div>
                         {presentacion.codigo_barras && (
-                          <div className="text-sm text-gray-500">Código: {presentacion.codigo_barras}</div>
+                          <div className="text-sm text-muted">Código: {presentacion.codigo_barras}</div>
                         )}
                       </td>
                       <td className="px-4 py-3">{presentacion.producto.categoria?.nombre || 'Sin categoría'}</td>
@@ -394,6 +404,15 @@ export default function GestorProductosMenuPage() {
                       </td>
                       <td className="px-4 py-3">
                         <div className="flex gap-2 justify-center">
+                          {/* Agregar otra presentación a este producto (asistente) */}
+                          <button
+                            onClick={() => setWizard({ mode: 'presentaciones', productoId: presentacion.producto.id })}
+                            className="p-2 rounded hover:bg-brand/15 text-brand-text"
+                            title="Agregar otra presentación a este producto"
+                          >
+                            <Plus className="h-4 w-4" />
+                          </button>
+
                           {/* Botón editar */}
                           <button
                             onClick={() => abrirModalEdicion(presentacion.id)}
@@ -410,7 +429,7 @@ export default function GestorProductosMenuPage() {
                             className={`p-2 rounded ${
                               presentacion.activo
                                 ? 'bg-[#C8E6C9] text-[#388E3C] hover:bg-[#A5D6A7]'
-                                : 'bg-gray-100 text-gray-500 hover:bg-gray-200'
+                                : 'bg-surface2 text-muted hover:bg-muted/30'
                             }`}
                             title={presentacion.activo ? 'Desactivar' : 'Activar'}
                             aria-pressed={presentacion.activo}
@@ -436,10 +455,10 @@ export default function GestorProductosMenuPage() {
           </div>
           {/* Paginación */}
           <div className="p-4 flex items-center justify-between">
-            <div className="text-sm text-gray-600">Página {pagina} de {totalPaginas} — {presentacionesFiltradas.length} presentaciones</div>
+            <div className="text-sm text-muted">Página {pagina} de {totalPaginas} — {presentacionesFiltradas.length} presentaciones</div>
             <div className="flex gap-2">
-              <button disabled={pagina <= 1} onClick={() => setPagina(p => Math.max(1, p - 1))} className="px-3 py-1 rounded bg-gray-100">Anterior</button>
-              <button disabled={pagina >= totalPaginas} onClick={() => setPagina(p => Math.min(totalPaginas, p + 1))} className="px-3 py-1 rounded bg-gray-100">Siguiente</button>
+              <button disabled={pagina <= 1} onClick={() => setPagina(p => Math.max(1, p - 1))} className="px-3 py-1 rounded bg-surface2">Anterior</button>
+              <button disabled={pagina >= totalPaginas} onClick={() => setPagina(p => Math.min(totalPaginas, p + 1))} className="px-3 py-1 rounded bg-surface2">Siguiente</button>
             </div>
           </div>
         </div>
@@ -448,14 +467,14 @@ export default function GestorProductosMenuPage() {
       {/* Modal de edición */}
       {modalOpen && modalData && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black bg-opacity-50">
-          <div className="w-full max-w-2xl bg-white rounded-xl shadow-lg p-6 m-4">
+          <div className="w-full max-w-2xl bg-surface rounded-xl shadow-lg p-6 m-4">
             <div className="flex justify-between items-center mb-6">
-              <h3 className="text-xl font-bold text-[#038C65]">
+              <h3 className="text-xl font-bold text-brand-text">
                 Editar Presentación: {modalData.nombre}
               </h3>
               <button
                 onClick={() => setModalOpen(false)}
-                className="text-gray-400 hover:text-gray-600"
+                className="text-muted hover:text-muted"
               >
                 ✕
               </button>
@@ -469,7 +488,7 @@ export default function GestorProductosMenuPage() {
                   <button 
                     type="button" 
                     onClick={() => mostrarAyuda('nombre')}
-                    className="ml-2 text-sm bg-[#0EA5A5] text-white px-2 py-1 rounded"
+                    className="ml-2 text-sm bg-accent text-white px-2 py-1 rounded"
                   >
                     ?
                   </button>
@@ -490,7 +509,7 @@ export default function GestorProductosMenuPage() {
                   <button 
                     type="button" 
                     onClick={() => mostrarAyuda('unidad')}
-                    className="ml-2 text-sm bg-[#0EA5A5] text-white px-2 py-1 rounded"
+                    className="ml-2 text-sm bg-accent text-white px-2 py-1 rounded"
                   >
                     ?
                   </button>
@@ -513,7 +532,7 @@ export default function GestorProductosMenuPage() {
                   <button 
                     type="button" 
                     onClick={() => mostrarAyuda('factor')}
-                    className="ml-2 text-sm bg-[#0EA5A5] text-white px-2 py-1 rounded"
+                    className="ml-2 text-sm bg-accent text-white px-2 py-1 rounded"
                   >
                     ?
                   </button>
@@ -536,7 +555,7 @@ export default function GestorProductosMenuPage() {
                   <button 
                     type="button" 
                     onClick={() => mostrarAyuda('precio')}
-                    className="ml-2 text-sm bg-[#0EA5A5] text-white px-2 py-1 rounded"
+                    className="ml-2 text-sm bg-accent text-white px-2 py-1 rounded"
                   >
                     ?
                   </button>
@@ -559,7 +578,7 @@ export default function GestorProductosMenuPage() {
                   <button 
                     type="button" 
                     onClick={() => mostrarAyuda('codigo')}
-                    className="ml-2 text-sm bg-[#0EA5A5] text-white px-2 py-1 rounded"
+                    className="ml-2 text-sm bg-accent text-white px-2 py-1 rounded"
                   >
                     ?
                   </button>
@@ -586,7 +605,7 @@ export default function GestorProductosMenuPage() {
                   <button 
                     type="button" 
                     onClick={() => mostrarAyuda('default')}
-                    className="ml-2 text-sm bg-[#0EA5A5] text-white px-2 py-1 rounded"
+                    className="ml-2 text-sm bg-accent text-white px-2 py-1 rounded"
                   >
                     ?
                   </button>
@@ -599,20 +618,30 @@ export default function GestorProductosMenuPage() {
               <button
                 onClick={() => setModalOpen(false)}
                 disabled={modalLoading}
-                className="px-4 py-2 rounded-xl bg-gray-200 hover:bg-gray-300"
+                className="px-4 py-2 rounded-xl bg-line hover:bg-muted/30"
               >
                 Cancelar
               </button>
               <button
                 onClick={guardarPresentacion}
                 disabled={modalLoading}
-                className="px-4 py-2 rounded-xl bg-[#038C65] text-white hover:bg-[#027857] disabled:opacity-60"
+                className="px-4 py-2 rounded-xl bg-brand text-white hover:bg-brand-hover disabled:opacity-60"
               >
                 {modalLoading ? 'Guardando...' : 'Guardar cambios'}
               </button>
             </div>
           </div>
         </div>
+      )}
+
+      {wizard && (
+        <ProductWizard
+          mode={wizard.mode}
+          productoId={wizard.productoId}
+          categorias={categorias}
+          onClose={() => setWizard(null)}
+          onSaved={() => { fetchPresentaciones(); cargarCategorias(); }}
+        />
       )}
     </div>
   );
