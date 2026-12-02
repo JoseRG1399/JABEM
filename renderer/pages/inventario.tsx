@@ -4,6 +4,7 @@ import React, { useEffect, useState } from 'react';
 import apiFetch from '../lib/api';
 import Swal from 'sweetalert2';
 import { ArrowUpCircle, ArrowDownCircle } from 'lucide-react';
+import { abreviaturaUnidad } from "../../shared/unidades";
 
 type KPIsInventario = {
   valorTotalInventario: number;
@@ -87,7 +88,7 @@ export default function InventarioPage() {
       const rows = lista.map((p: any) => {
         const nombre = escapeHtml(p.nombre || '');
         const stockRaw = p.stock_actual ?? 0;
-        const stock = escapeHtml(formatNumber(stockRaw));
+        const stock = escapeHtml(`${formatNumber(stockRaw)} ${abreviaturaUnidad(p.unidad_base)}`);
         return `<div style="display:flex;justify-content:space-between;padding:3px 0;font-size:12px;"><div style="flex:1">${nombre}</div><div style="min-width:60px;text-align:right">${stock}</div></div>`;
       }).join('');
 
@@ -175,7 +176,7 @@ export default function InventarioPage() {
     Swal.fire({
       title: `${tipo === 'ajuste' ? 'Ajuste' : tipo === 'entrada' ? 'Registrar entrada' : 'Registrar salida'} - ${producto.nombre}`,
       html: `
-        <input id="swal-cantidad" type="number" class="swal2-input" placeholder="Cantidad (en unidades base)" />
+        <input id="swal-cantidad" type="number" class="swal2-input" step="any" min="0" placeholder="Cantidad (${abreviaturaUnidad(producto.unidad_base)})" />
         <input id="swal-comentario" class="swal2-input" placeholder="Comentario (opcional)" />
       `,
       showCancelButton: true,

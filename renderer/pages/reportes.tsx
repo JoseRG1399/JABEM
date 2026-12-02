@@ -14,6 +14,7 @@ import {
 } from "chart.js";
 import { Bar } from "react-chartjs-2";
 import { useTheme } from "../lib/theme";
+import { abreviaturaUnidad } from "../../shared/unidades";
 
 ChartJS.register(BarElement, CategoryScale, LinearScale, Tooltip, Legend);
 
@@ -291,7 +292,7 @@ export default function ReportesPage() {
       // Filas a imprimir (usamos filasOrdenadas)
       const filas = filasOrdenadas.map((f) => ({
         nombre: escapeHtml(f.nombre || ''),
-        cantidad: `${formatQty(f.cantidad ?? 0)} ${escapeHtml(f.unidad || '')}`.trim(),
+        cantidad: `${formatQty(f.cantidad ?? 0)} ${escapeHtml(abreviaturaUnidad(f.unidad))}`.trim(),
         total: formatCurrency(Number(f.precioFinal * f.cantidad || 0))
       }));
 
@@ -505,7 +506,7 @@ export default function ReportesPage() {
                         <div className="flex items-center justify-center">
                           Cantidad
                           <button 
-                            onClick={() => Swal.fire('Info', 'Cantidad vendida en la unidad del producto (kg, piezas o bultos). Todas las presentaciones se convierten a esa unidad.', 'info')}
+                            onClick={() => Swal.fire('Info', 'Cantidad vendida en la unidad del producto (kg, metros, litros, piezas o bultos). Todas las presentaciones se convierten a esa unidad.', 'info')}
                             className="ml-2 text-xs bg-line rounded-full w-4 h-4 flex items-center justify-center hover:bg-muted/30 transition-colors"
                           >?</button>
                         </div>
@@ -514,7 +515,7 @@ export default function ReportesPage() {
                         <div className="flex items-center justify-end">
                           Precio Venta
                           <button 
-                            onClick={() => Swal.fire('Info', 'Precio por unidad del producto (kg, pieza o bulto) antes de descuentos', 'info')}
+                            onClick={() => Swal.fire('Info', 'Precio por unidad del producto (kg, metro, litro, pieza o bulto) antes de descuentos', 'info')}
                             className="ml-2 text-xs bg-line rounded-full w-4 h-4 flex items-center justify-center hover:bg-muted/30 transition-colors"
                           >?</button>
                         </div>
@@ -532,7 +533,7 @@ export default function ReportesPage() {
                         <div className="flex items-center justify-end">
                           Precio Final
                           <button 
-                            onClick={() => Swal.fire('Info', 'Precio por unidad del producto (kg, pieza o bulto) después de descuentos', 'info')}
+                            onClick={() => Swal.fire('Info', 'Precio por unidad del producto (kg, metro, litro, pieza o bulto) después de descuentos', 'info')}
                             className="ml-2 text-xs bg-line rounded-full w-4 h-4 flex items-center justify-center hover:bg-muted/30 transition-colors"
                           >?</button>
                         </div>
@@ -583,7 +584,7 @@ export default function ReportesPage() {
                         return filasOrdenadas.slice(start, end).map((f, idx) => (
                           <tr key={(f.productoId ?? `row-${start + idx}`) as React.Key} className="border-b hover:bg-surface2 transition-colors">
                             <td className="px-4 py-3 font-medium">{f.nombre}</td>
-                            <td className="px-4 py-3 text-center font-semibold text-blue-600">{formatQty(f.cantidad || 0)} {f.unidad}</td>
+                            <td className="px-4 py-3 text-center font-semibold text-blue-600">{formatQty(f.cantidad || 0)} {abreviaturaUnidad(f.unidad)}</td>
                             <td className="px-4 py-3 text-right">{formatCurrency(Number(f.precioVenta || 0))}</td>
                             <td className="px-4 py-3 text-right text-orange-600 font-semibold">{Number(f.descuentoPorcentaje || 0).toFixed(1)}%</td>
                             <td className="px-4 py-3 text-right font-semibold">{formatCurrency(Number(f.precioFinal || 0))}</td>

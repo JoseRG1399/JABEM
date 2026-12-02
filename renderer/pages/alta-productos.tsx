@@ -42,7 +42,7 @@ export default function AltaProductosPage() {
       nombre: 'Nombre principal del producto. Debe ser claro y único para identificar el artículo en listas y ventas.',
       descripcion: 'Descripción breve del producto: ingredientes, presentación, o cualquier nota relevante.',
       categoria: 'Categoría a la que pertenece el producto (ej: Bebidas, Granos). Facilita la organización y filtros.',
-      unidad_base: 'Unidad base usada para stock y ajustes (kg, bulto, pieza). Las presentaciones se convierten a esta unidad con el factor.',
+      unidad_base: 'Unidad base usada para stock y ajustes (kg, metro, litro, bulto, pieza). Las presentaciones se convierten a esta unidad con el factor.',
       stock_actual: 'Cantidad actual en inventario (en unidad base). Se actualizará con ventas y ajustes.',
       stock_minimo: 'Nivel mínimo aconsejado; usado para alertas de reabastecimiento.',
       codigo_barras: 'Código de barras generado por defecto;'
@@ -251,7 +251,7 @@ export default function AltaProductosPage() {
               <p className="text-muted mb-4">Te guiamos paso a paso, sin tecnicismos:</p>
               <ol className="space-y-2 mb-6 text-sm text-ink">
                 <li className="flex gap-3"><span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-brand text-white text-xs font-bold">1</span> Nombre y categoría</li>
-                <li className="flex gap-3"><span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-brand text-white text-xs font-bold">2</span> Cómo se mide (kilos, piezas, bultos)</li>
+                <li className="flex gap-3"><span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-brand text-white text-xs font-bold">2</span> Cómo se mide (kilos, metros, litros, piezas, bultos)</li>
                 <li className="flex gap-3"><span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-brand text-white text-xs font-bold">3</span> Inventario y costo</li>
                 <li className="flex gap-3"><span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-brand text-white text-xs font-bold">4</span> Cómo lo vendes (presentaciones y precios)</li>
                 <li className="flex gap-3"><span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-brand text-white text-xs font-bold">5</span> Revisar y guardar</li>
@@ -332,6 +332,8 @@ export default function AltaProductosPage() {
                 className="w-full rounded-xl border px-3 py-2 text-ink bg-surface mb-2"
               >
                 <option value="kg">Kilogramo</option>
+                <option value="metro">Metro</option>
+                <option value="litro">Litro</option>
                 <option value="bulto">Bulto</option>
                 <option value="pieza">Pieza</option>
               </select>
@@ -343,6 +345,7 @@ export default function AltaProductosPage() {
                 id="stock_actual"
                 name="stock_actual"
                 type="number"
+                step="any"
                 value={form.stock_actual}
                 onChange={handleInput}
                 placeholder="Stock actual"
@@ -358,6 +361,7 @@ export default function AltaProductosPage() {
                 id="stock_minimo"
                 name="stock_minimo"
                 type="number"
+                step="any"
                 value={form.stock_minimo}
                 onChange={handleInput}
                 placeholder="Stock mínimo"

@@ -1,6 +1,7 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
 import Swal from "sweetalert2";
+import { abreviaturaUnidad, esVentaSuelta } from "../../shared/unidades";
 
 interface TicketProps {
   sale?: any; // puede venir undefined
@@ -79,7 +80,7 @@ export default function Ticket({ sale, onClose, empresa, autoPrint = true }: Tic
     }
   };
 
-  // Enteros sin decimales; fraccionarios (peso) hasta 3 decimales
+  // Enteros sin decimales; fraccionarios (peso, metros, litros) hasta 3 decimales
   const formatQty = (n: number) =>
     Number.isInteger(n) ? String(n) : n.toFixed(3).replace(/0+$/, "").replace(/\.$/, "");
 
@@ -123,7 +124,8 @@ export default function Ticket({ sale, onClose, empresa, autoPrint = true }: Tic
                     <div className="item-name">{item?.producto?.nombre ?? "-"}</div>
                     <div className="item-details">
                       <span>
-                        {formatQty(Number(item?.cantidad_presentacion ?? 0))} x {item?.presentacion?.nombre || "unidad"}
+                        {formatQty(Number(item?.cantidad_presentacion ?? 0))}
+                        {item?.presentacion && esVentaSuelta(item.presentacion, item?.producto?.unidad_base) ? ` ${abreviaturaUnidad(item.producto.unidad_base)}` : ""} x {item?.presentacion?.nombre || "unidad"}
                       </span>
                       <span>{formatCurrency(Number(item?.precio_unitario ?? 0))}</span>
                     </div>

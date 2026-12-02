@@ -7,6 +7,7 @@ import { Chart as ChartJS, ArcElement, Tooltip, Legend, ChartOptions } from 'cha
 import { Pie } from 'react-chartjs-2';
 import { useTheme } from '../../lib/theme';
 import Swal from 'sweetalert2';
+import { abreviaturaUnidad } from "../../../shared/unidades";
 
 ChartJS.register(ArcElement, Tooltip, Legend);
 
@@ -393,7 +394,7 @@ export default function HistoricoPage() {
                         <div className="flex items-center justify-center">
                           Cantidad
                           <button 
-                            onClick={() => Swal.fire('Info', 'Cantidad vendida en la unidad del producto (kg, piezas o bultos). Todas las presentaciones se convierten a esa unidad.', 'info')}
+                            onClick={() => Swal.fire('Info', 'Cantidad vendida en la unidad del producto (kg, metros, litros, piezas o bultos). Todas las presentaciones se convierten a esa unidad.', 'info')}
                             className="ml-2 text-xs bg-line rounded-full w-4 h-4 flex items-center justify-center hover:bg-muted/30 transition-colors"
                           >?</button>
                         </div>
@@ -402,7 +403,7 @@ export default function HistoricoPage() {
                         <div className="flex items-center justify-end">
                           Precio Venta
                           <button 
-                            onClick={() => Swal.fire('Info', 'Precio por unidad del producto (kg, pieza o bulto) antes de descuentos', 'info')}
+                            onClick={() => Swal.fire('Info', 'Precio por unidad del producto (kg, metro, litro, pieza o bulto) antes de descuentos', 'info')}
                             className="ml-2 text-xs bg-line rounded-full w-4 h-4 flex items-center justify-center hover:bg-muted/30 transition-colors"
                           >?</button>
                         </div>
@@ -420,7 +421,7 @@ export default function HistoricoPage() {
                         <div className="flex items-center justify-end">
                           Precio Final
                           <button 
-                            onClick={() => Swal.fire('Info', 'Precio por unidad del producto (kg, pieza o bulto) después de descuentos', 'info')}
+                            onClick={() => Swal.fire('Info', 'Precio por unidad del producto (kg, metro, litro, pieza o bulto) después de descuentos', 'info')}
                             className="ml-2 text-xs bg-line rounded-full w-4 h-4 flex items-center justify-center hover:bg-muted/30 transition-colors"
                           >?</button>
                         </div>
@@ -477,7 +478,7 @@ export default function HistoricoPage() {
                             {pageSlice.map((p, idx) => (
                               <tr key={(p.productoId ?? 0) || `p-${startIdx + idx}`} className="border-b hover:bg-surface2 transition-colors">
                                 <td className="px-4 py-3 font-medium">{p.nombre}</td>
-                                <td className="px-4 py-3 text-center font-semibold text-blue-600">{formatQty(p.cantidad || 0)} {p.unidad}</td>
+                                <td className="px-4 py-3 text-center font-semibold text-blue-600">{formatQty(p.cantidad || 0)} {abreviaturaUnidad(p.unidad)}</td>
                                 <td className="px-4 py-3 text-right">{formatCurrency(Number(p.precioVenta || 0))}</td>
                                 <td className="px-4 py-3 text-right text-orange-600 font-semibold">{Number(p.descuentoPorcentaje || 0).toFixed(1)}%</td>
                                 <td className="px-4 py-3 text-right font-semibold">{formatCurrency(Number(p.precioFinal || 0))}</td>

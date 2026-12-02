@@ -163,6 +163,8 @@ enum Rol {
 
 enum Unidad {
   kg
+  metro
+  litro
   bulto
   pieza
 }

@@ -112,3 +112,17 @@ Cuando seleccionas un producto que puede venderse por peso:
 - Mantén el `factor_a_base: 1` para la presentación base
 - Marca como `es_default: true` la presentación más común
 - El precio por kg debe reflejar el costo real del producto a granel
+
+## 📏 Metros y litros
+
+La venta suelta funciona igual con productos cuya `unidad_base` es `metro` o `litro`
+(cable, manguera, thinner, aceite):
+
+- La presentación suelta usa **la misma unidad que el producto** y `factor_a_base: 1`
+  (p. ej. "Metro suelto" o "Litro suelto"). Admite hasta 3 decimales.
+- Rollos, cubetas y demás empaques son presentaciones con otro factor y se venden enteros.
+- Al vender por dinero, los metros se redondean a centímetros.
+- Un producto que ya existía como `pieza` o `bulto` necesita cambiar la unidad del producto
+  **y** la de su presentación suelta. Su inventario y precios deben quedar expresados en la nueva unidad.
+
+La regla vive en `shared/unidades.ts`.

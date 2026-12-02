@@ -18,6 +18,7 @@ import { crearUsuario, actualizarUsuario, eliminarUsuario } from "../shared/usua
 import { agruparVentas } from "../shared/reportes";
 import { autenticar, cambiarPassword } from "../shared/auth";
 import { cajaAbrirTurno, cajaCerrarTurno, cajaHistorial, cajaRegistrarRetiro, cajaTurnoActual } from "../shared/caja";
+import { UNIDADES } from "../shared/unidades";
 
 const isProd = process.env.NODE_ENV === "production";
 
@@ -608,7 +609,6 @@ ipcMain.handle(
       // ALTA PRODUCTOS (helpers) -------------------------------------------
       // Producto + presentaciones (+ inventario inicial) en una sola transacción (asistente de alta)
       if (reqPath === "/api/productregister/producto-completo" && method === "POST") {
-        const UNIDADES = ["kg", "bulto", "pieza"];
         const producto = (body && body.producto) || {};
         const presentaciones = (body && body.presentaciones) || [];
         const nombre = String(producto.nombre ?? "").trim();
@@ -705,7 +705,7 @@ ipcMain.handle(
           const precio = Number(p.precio_unitario);
           if (!producto_id) return { ok: false, error: `[#${i + 1}] producto_id es obligatorio` };
           if (!nombre) return { ok: false, error: `[#${i + 1}] nombre es obligatorio` };
-          if (!["kg", "bulto", "pieza"].includes(unidad)) return { ok: false, error: `[#${i + 1}] unidad inválida` };
+          if (!UNIDADES.includes(unidad)) return { ok: false, error: `[#${i + 1}] unidad inválida` };
           if (!(factor > 0)) return { ok: false, error: `[#${i + 1}] factor_a_base debe ser > 0` };
           if (!(precio >= 0)) return { ok: false, error: `[#${i + 1}] precio_unitario debe ser >= 0` };
           normalizados.push({

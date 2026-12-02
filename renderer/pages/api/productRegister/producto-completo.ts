@@ -1,11 +1,11 @@
 import type { NextApiRequest, NextApiResponse } from 'next';
 import { PrismaClient } from '@prisma/client';
+import { UNIDADES } from '../../../../shared/unidades';
 
 const g = global as unknown as { prisma?: PrismaClient };
 const prisma = g.prisma ?? new PrismaClient();
 if (process.env.NODE_ENV !== 'production') g.prisma = prisma;
 
-const UNIDADES = ['kg', 'bulto', 'pieza'];
 
 // Crea producto + presentaciones (+ movimiento de inventario inicial) en una sola transacción.
 // Si algo falla no queda nada a medias. (La misma lógica existe en main/background.ts para el build empaquetado.)

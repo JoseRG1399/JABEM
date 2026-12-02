@@ -1,7 +1,8 @@
 // Tipos y reglas de la pantalla de ventas. Los cálculos coinciden con shared/ventas-crear.ts.
 import { redondearCentavos } from "../../shared/ventas-crear";
+import { abreviaturaUnidad, esVentaSuelta } from "../../shared/unidades";
 
-export { redondearCentavos };
+export { redondearCentavos, abreviaturaUnidad };
 
 export interface Presentacion {
   id: number;
@@ -27,17 +28,14 @@ export interface LineaCarrito {
   key: number;
   producto: Producto;
   presentacion: Presentacion;
-  cantidad: number; // kg si es a granel; unidades en los demás casos
+  cantidad: number; // kg, m o L si es a granel; unidades en los demás casos
   subtotal: number;
   esGranel: boolean;
 }
 
-// Presentación a granel: producto en kg + presentación en kg con equivalencia 1 (p. ej. "Kg suelto").
-// Un costal en kg con otro factor NO sirve: su precio es por empaque, no por kg.
+// Presentación que se vende suelta (ver shared/unidades.ts)
 export const presentacionGranel = (p: Producto) =>
-  p.unidad_base === "kg"
-    ? p.presentaciones.find((pr) => pr.unidad === "kg" && Number(pr.factor_a_base) === 1)
-    : undefined;
+  p.presentaciones.find((pr) => esVentaSuelta(pr, p.unidad_base));
 
 // Presentaciones que se venden por unidades completas
 export const empaques = (p: Producto) => {
@@ -50,13 +48,16 @@ export const precioValido = (pr: Presentacion) => {
   return Number.isFinite(n) && n >= 0;
 };
 
-// El servidor acepta hasta 3 decimales (gramos)
-export const redondearKg = (n: number) => Math.round(n * 1000) / 1000;
+// El servidor acepta hasta 3 decimales (gramos, mililitros)
+export const redondearCantidad = (n: number, decimales = 3) => {
+  const f = 10 ** decimales;
+  return Math.round(n * f) / f;
+};
 
 export const formatCantidad = (n: number) =>
   Number.isInteger(n) ? String(n) : n.toFixed(3).replace(/0+$/, "").replace(/\.$/, "");
 
-// Lo que escribe un lector de códigos: solo dígitos y largo. Evita tomarlo como kilos o dinero.
+// Lo que escribe un lector de códigos: solo dígitos y largo. Evita tomarlo como cantidad o dinero.
 export const pareceCodigo = (texto: string) => /^\d{6,}$/.test(texto.trim());
 
 export const sinAcentos = (s: string) => s.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();

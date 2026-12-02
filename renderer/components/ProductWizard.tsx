@@ -1,8 +1,9 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { AlertTriangle, ArrowLeft, ArrowRight, Check, Info, Lightbulb, Package, Plus, Scale, Shapes, Trash2, X } from "lucide-react";
+import { AlertTriangle, ArrowLeft, ArrowRight, Check, Droplet, Info, Lightbulb, Package, Plus, Ruler, Scale, Shapes, Trash2, X } from "lucide-react";
 import apiFetch from "../lib/api";
+import { esFraccionable } from "../../shared/unidades";
 
-type Unidad = "kg" | "bulto" | "pieza";
+type Unidad = "kg" | "metro" | "litro" | "bulto" | "pieza";
 type Mode = "nuevo" | "presentaciones";
 
 type Categoria = { id: number; nombre: string };
@@ -18,7 +19,9 @@ interface Props {
 
 const UNIDADES: { key: Unidad; titulo: string; corto: string; plural: string; ejemplo: string; icon: any }[] = [
   { key: "kg", titulo: "Por peso (kilogramos)", corto: "kg", plural: "kilogramos", ejemplo: "Croquetas, semillas o alimento a granel que se pesa en báscula.", icon: Scale },
-  { key: "pieza", titulo: "Por pieza", corto: "pza", plural: "piezas", ejemplo: "Correas, juguetes, accesorios: se cuentan de uno en uno.", icon: Shapes },
+  { key: "metro", titulo: "Por metro", corto: "m", plural: "metros", ejemplo: "Cable, manguera, cadena o tela que se corta a la medida.", icon: Ruler },
+  { key: "litro", titulo: "Por litro", corto: "L", plural: "litros", ejemplo: "Thinner, aguarrás o aceite que se despacha a granel.", icon: Droplet },
+  { key: "pieza", titulo: "Por pieza", corto: "pza", plural: "piezas", ejemplo: "Herramientas, accesorios, juguetes: se cuentan de uno en uno.", icon: Shapes },
   { key: "bulto", titulo: "Por bulto o costal", corto: "bulto", plural: "bultos", ejemplo: "Productos que llegan y se cuentan en sacos o bultos completos.", icon: Package },
 ];
 
@@ -32,6 +35,17 @@ function plantillas(base: Unidad): { nombre: string; factor: string; pideFactor?
       { nombre: "Medio kilo", factor: "0.5", ayuda: "Bolsa de medio kilo." },
       { nombre: "Costal", factor: "", pideFactor: "¿Cuántos kg trae el costal?", ayuda: "Costal o bulto cerrado de varios kilos." },
     ];
+  if (base === "metro")
+    return [
+      { nombre: "Metro suelto", factor: "1", ayuda: "Se corta a la medida que pida el cliente." },
+      { nombre: "Rollo", factor: "", pideFactor: "¿Cuántos metros trae el rollo?", ayuda: "Rollo cerrado." },
+    ];
+  if (base === "litro")
+    return [
+      { nombre: "Litro suelto", factor: "1", ayuda: "Se despacha la cantidad que pida el cliente." },
+      { nombre: "Medio litro", factor: "0.5", ayuda: "Envase de medio litro." },
+      { nombre: "Cubeta", factor: "", pideFactor: "¿Cuántos litros trae la cubeta?", ayuda: "Cubeta, galón o tambo cerrado." },
+    ];
   if (base === "pieza")
     return [
       { nombre: "Pieza", factor: "1", ayuda: "Se vende de una en una." },
@@ -44,10 +58,10 @@ function plantillas(base: Unidad): { nombre: string; factor: string; pideFactor?
 }
 
 // La "unidad" de la presentación se deduce sola: así el usuario no tiene que decidirla.
-// (Ventas reconoce la venta por peso con unidad "kg" y equivalencia 1.)
+// (Ventas reconoce la venta suelta con unidad kg, metro o litro y equivalencia 1.)
 function inferUnidad(base: Unidad, factor: number): Unidad {
   if (factor === 1) return base;
-  if (base === "kg" && factor < 1) return "kg";
+  if (esFraccionable(base) && factor < 1) return base;
   return "bulto";
 }
 
@@ -302,7 +316,7 @@ export default function ProductWizard({ mode, productoId, categorias, onClose, o
   });
   const marcarDefault = (key: number) => setRows((rs) => rs.map((r) => ({ ...r, es_default: r.key === key })));
 
-  const tieneKgSuelto = rows.some((r) => num(r.factor) === 1) && base === "kg";
+  const tieneSuelto = rows.some((r) => num(r.factor) === 1);
 
   const renderPresentaciones = () => {
     if (!base) return null;
@@ -410,9 +424,9 @@ export default function ProductWizard({ mode, productoId, categorias, onClose, o
           })}
         </div>
 
-        {base === "kg" && !tieneKgSuelto && rows.length > 0 && (
+        {esFraccionable(base) && !tieneSuelto && rows.length > 0 && (
           <Hint tone="warn">
-            Para <strong>vender por peso</strong> en caja necesitas una presentación que equivalga a <strong>1 kg</strong> (por ejemplo "Kg suelto"). Sin ella solo podrás vender por empaque.
+            Para <strong>vender suelto</strong> en caja necesitas una presentación que equivalga a <strong>1 {info?.corto}</strong> (por ejemplo "{plantillas(base as Unidad)[0].nombre}"). Sin ella solo podrás vender por empaque.
           </Hint>
         )}
       </div>
@@ -513,7 +527,7 @@ export default function ProductWizard({ mode, productoId, categorias, onClose, o
     contenido = (
       <div className="space-y-4">
         <Hint>
-          Elige la <strong>unidad en la que llevarás el inventario</strong>. Esta es la medida "de fondo": todo lo que vendas (kilos sueltos, costales, cajas…) se convertirá a ella.
+          Elige la <strong>unidad en la que llevarás el inventario</strong>. Esta es la medida "de fondo": todo lo que vendas (suelto, costales, rollos, cubetas, cajas…) se convertirá a ella.
         </Hint>
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
           {UNIDADES.map((u) => {
@@ -530,7 +544,7 @@ export default function ProductWizard({ mode, productoId, categorias, onClose, o
             );
           })}
         </div>
-        {producto.unidad_base === "kg" && <Hint>Perfecto para alimento a granel: podrás vender "Kg suelto" y también costales cerrados del mismo producto.</Hint>}
+        {esFraccionable(producto.unidad_base) && <Hint>Podrás vender "{plantillas(producto.unidad_base as Unidad)[0].nombre}" en la cantidad que pida el cliente y también empaques cerrados del mismo producto.</Hint>}
       </div>
     );
   } else if (esNuevo && step === 2) {

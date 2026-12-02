@@ -1,5 +1,6 @@
 import type { NextApiRequest, NextApiResponse } from "next";
 import { PrismaClient, Unidad } from "@prisma/client";
+import { UNIDADES } from "../../../../shared/unidades";
 
 // Prisma singleton (evita múltiples instancias en dev)
 const g = global as unknown as { prisma?: PrismaClient };
@@ -9,7 +10,7 @@ if (process.env.NODE_ENV !== "production") g.prisma = prisma;
 type NuevaPresentacion = {
   producto_id: number | string;
   nombre: string;
-  unidad: Unidad | string; // "kg" | "bulto" | "pieza"
+  unidad: Unidad | string; // ver shared/unidades.ts
   factor_a_base: number | string; // > 0
   precio_unitario: number | string; // >= 0
   codigo_barras?: string | null;
@@ -68,7 +69,7 @@ async function handlePOST(req: NextApiRequest, res: NextApiResponse) {
 
     if (!producto_id) throw new Error(`[#${idx + 1}] producto_id es obligatorio`);
     if (!nombre) throw new Error(`[#${idx + 1}] nombre es obligatorio`);
-    if (!unidad || !["kg", "bulto", "pieza"].includes(unidad))
+    if (!unidad || !UNIDADES.includes(unidad))
       throw new Error(`[#${idx + 1}] unidad inválida`);
     if (!(factor_a_base > 0)) throw new Error(`[#${idx + 1}] factor_a_base debe ser > 0`);
     if (!(precio_unitario >= 0)) throw new Error(`[#${idx + 1}] precio_unitario debe ser >= 0`);

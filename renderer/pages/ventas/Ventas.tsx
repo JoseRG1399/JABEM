@@ -8,7 +8,7 @@ import SelectorProducto from "../../components/ventas/SelectorProducto";
 import CobroModal, { DatosCobro } from "../../components/ventas/CobroModal";
 import {
   Producto, Presentacion, LineaCarrito, presentacionGranel, empaques, precioValido,
-  redondearCentavos, formatCantidad, sinAcentos, crearFormatoMoneda,
+  redondearCentavos, formatCantidad, sinAcentos, crearFormatoMoneda, abreviaturaUnidad,
 } from "../../lib/ventas";
 
 export default function Ventas() {
@@ -85,7 +85,7 @@ export default function Ventas() {
     }
     const esGranel = presentacion.id === presentacionGranel(producto)?.id;
     const precio = Number(presentacion.precio_unitario);
-    // Los empaques se suman en una línea; cada pesada va por separado
+    // Los empaques se suman en una línea; cada pesada o corte va por separado
     const previa = esGranel ? undefined : carrito.find((l) => l.presentacion.id === presentacion.id);
     const key = previa ? previa.key : siguienteKey.current++;
     const nuevaCantidad = (previa?.cantidad || 0) + cantidad;
@@ -320,13 +320,13 @@ export default function Ventas() {
                         {principal ? (
                           <span className="block text-xl font-bold tabular-nums text-brand-text">
                             {money(Number(principal.precio_unitario))}
-                            {granel && <span className="text-sm font-semibold"> /kg</span>}
+                            {granel && <span className="text-sm font-semibold"> /{abreviaturaUnidad(p.unidad_base)}</span>}
                           </span>
                         ) : (
                           <span className="block text-sm text-red-600">Sin presentación</span>
                         )}
                         <span className="block text-xs text-muted">
-                          {varias ? `${p.presentaciones.length} presentaciones, ` : ""}quedan {formatCantidad(Number(p.stock_actual))}{p.unidad_base === "kg" ? " kg" : ""}
+                          {varias ? `${p.presentaciones.length} presentaciones, ` : ""}quedan {formatCantidad(Number(p.stock_actual))}{granel ? ` ${abreviaturaUnidad(p.unidad_base)}` : ""}
                         </span>
                       </span>
                     </button>

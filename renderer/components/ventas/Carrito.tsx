@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Minus, Plus, Trash2 } from "lucide-react";
-import { LineaCarrito, formatCantidad, pareceCodigo } from "../../lib/ventas";
+import { LineaCarrito, formatCantidad, pareceCodigo, abreviaturaUnidad } from "../../lib/ventas";
 
 export interface FaltaStock { disponible: number; requerido: number }
 
@@ -77,7 +77,7 @@ export default function Carrito({ lineas, ultima, faltantes, total, money, onCam
                 <div className="min-w-0">
                   <p className="font-semibold leading-tight text-ink">{linea.producto.nombre}</p>
                   <p className="text-xs text-muted">
-                    {linea.esGranel ? "A granel" : linea.presentacion.nombre}, {money(Number(linea.presentacion.precio_unitario))}{linea.esGranel ? " por kg" : ""}
+                    {linea.esGranel ? "A granel" : linea.presentacion.nombre}, {money(Number(linea.presentacion.precio_unitario))}{linea.esGranel ? ` por ${abreviaturaUnidad(linea.producto.unidad_base)}` : ""}
                   </p>
                 </div>
                 <button type="button" onClick={() => onQuitar(linea.key)} aria-label={`Quitar ${linea.producto.nombre}`} className="rounded-lg p-2 text-muted hover:bg-red-50 hover:text-red-600">
@@ -86,13 +86,13 @@ export default function Carrito({ lineas, ultima, faltantes, total, money, onCam
               </div>
               <div className="mt-1 flex items-center justify-between">
                 {linea.esGranel
-                  ? <span className="font-semibold tabular-nums text-ink">{formatCantidad(linea.cantidad)} kg</span>
+                  ? <span className="font-semibold tabular-nums text-ink">{formatCantidad(linea.cantidad)} {abreviaturaUnidad(linea.producto.unidad_base)}</span>
                   : <Cantidad linea={linea} onCambiar={(n) => onCambiar(linea.key, n)} />}
                 <span className="font-bold tabular-nums text-ink">{money(linea.subtotal)}</span>
               </div>
               {falta && (
                 <p className="mt-1 rounded-md bg-red-50 px-2 py-1 text-xs font-semibold text-red-700">
-                  No alcanza: hay {formatCantidad(falta.disponible)} {linea.producto.unidad_base} y pides {formatCantidad(falta.requerido)}.
+                  No alcanza: hay {formatCantidad(falta.disponible)} {abreviaturaUnidad(linea.producto.unidad_base)} y pides {formatCantidad(falta.requerido)}.
                 </p>
               )}
             </li>

@@ -9,7 +9,7 @@ import ProductWizard from "../components/ProductWizard";
 interface Presentacion {
   id: number;
   nombre: string;
-  unidad: 'kg' | 'bulto' | 'pieza';
+  unidad: 'kg' | 'metro' | 'litro' | 'bulto' | 'pieza';
   factor_a_base: number;
   precio_unitario: number;
   codigo_barras?: string;
@@ -39,7 +39,7 @@ export default function GestorProductosMenuPage() {
   const [modalForm, setModalForm] = useState({
     id: 0,
     nombre: "",
-    unidad: "kg" as 'kg' | 'bulto' | 'pieza',
+    unidad: "kg" as Presentacion['unidad'],
     factor_a_base: "",
     precio_unitario: "",
     codigo_barras: "",
@@ -516,10 +516,12 @@ export default function GestorProductosMenuPage() {
                 </label>
                 <select
                   value={modalForm.unidad}
-                  onChange={(e) => setModalForm(prev => ({ ...prev, unidad: e.target.value as 'kg' | 'bulto' | 'pieza' }))}
+                  onChange={(e) => setModalForm(prev => ({ ...prev, unidad: e.target.value as Presentacion['unidad'] }))}
                   className="w-full rounded-xl border px-3 py-2"
                 >
                   <option value="kg">Kilogramo</option>
+                  <option value="metro">Metro</option>
+                  <option value="litro">Litro</option>
                   <option value="bulto">Bulto</option>
                   <option value="pieza">Pieza</option>
                 </select>

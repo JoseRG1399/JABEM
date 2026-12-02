@@ -1,11 +1,13 @@
 // Creación de una venta. Fuente ÚNICA de la lógica: la usan el IPC de main/background.ts (app empaquetada)
-// y la Next API de desarrollo (renderer/pages/api/sales). No debe importar nada externo: recibe Prisma por parámetro.
+// y la Next API de desarrollo (renderer/pages/api/sales). Solo importa de shared/: recibe Prisma por parámetro.
 //
-// - Solo la presentación por peso (kg con equivalencia 1, p. ej. "Kg suelto") admite fracciones
-//   (hasta 3 decimales = gramos); las demás se venden por unidades completas.
+// - Solo la venta suelta (kg, metro o litro con equivalencia 1, p. ej. "Kg suelto") admite fracciones
+//   (hasta 3 decimales); las demás presentaciones se venden por unidades completas.
 // - Totales a centavos (línea, subtotal, descuento y total) para que lo cobrado coincida con lo mostrado.
 // - El descuento de stock es condicional dentro de la transacción: dos ventas simultáneas no pueden
 //   dejar el stock en negativo.
+
+import { abreviaturaUnidad, esVentaSuelta } from './unidades';
 
 export type ResultadoVenta = { ok: boolean; error?: string; status?: number; details?: any; data?: any };
 
@@ -45,10 +47,9 @@ export async function crearVenta(prisma: any, input: any): Promise<ResultadoVent
   for (const it of items) {
     const pr = presMap[Number(it.presentacion_id)];
     const c = Number(it.cantidad);
-    const esPeso = pr.unidad === 'kg' && Number(pr.factor_a_base) === 1;
-    if (esPeso) {
-      if (c < 0.001) return fallo(`"${pr.nombre}": el peso mínimo es 0.001 kg (1 gramo)`);
-      if (Math.abs(c * 1000 - Math.round(c * 1000)) > 1e-6) return fallo(`"${pr.nombre}": el peso admite hasta 3 decimales (gramos)`);
+    if (esVentaSuelta(pr, pr.producto?.unidad_base)) {
+      if (c < 0.001) return fallo(`"${pr.nombre}": la cantidad mínima es 0.001 ${abreviaturaUnidad(pr.unidad)}`);
+      if (Math.abs(c * 1000 - Math.round(c * 1000)) > 1e-6) return fallo(`"${pr.nombre}": la cantidad admite hasta 3 decimales`);
     } else if (!Number.isInteger(c)) {
       return fallo(`"${pr.nombre}" se vende por unidades completas: la cantidad debe ser un número entero`);
     }
