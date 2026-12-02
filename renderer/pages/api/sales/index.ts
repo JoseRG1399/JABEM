@@ -20,115 +20,125 @@ async function handleCreateSale(req: NextApiRequest, res: NextApiResponse) {
   try {
     const { usuario_id, metodo_pago, items, descuento_porcentaje } = req.body;
 
-    if (!usuario_id || !metodo_pago || !items || items.length === 0) {
+    if (!usuario_id || !metodo_pago || !Array.isArray(items) || items.length === 0) {
       return res.status(400).json({ message: "Datos incompletos" });
     }
 
-    // Calcular el subtotal
+    for (const it of items) {
+      const c = Number(it?.cantidad);
+      if (!Number.isFinite(c) || c <= 0 || !Number(it?.presentacion_id)) {
+        return res.status(400).json({ message: "Cantidad o presentación inválida en el carrito" });
+      }
+    }
+
+    const descuentoPorcentajeVal = Number(descuento_porcentaje || 0);
+    if (!Number.isFinite(descuentoPorcentajeVal) || descuentoPorcentajeVal < 0 || descuentoPorcentajeVal > 100) {
+      return res.status(400).json({ message: "El descuento debe estar entre 0 y 100" });
+    }
+
+    const presentacionIds = Array.from(new Set(items.map((it: any) => Number(it.presentacion_id))));
+    const presentaciones = await prisma.presentaciones_producto.findMany({
+      where: { id: { in: presentacionIds } },
+      include: { producto: true },
+    });
+    const presMap: Record<number, any> = {};
+    presentaciones.forEach((p) => (presMap[p.id] = p));
+
     let subtotal = 0;
     const detalleData = [];
+    const demandaPorProducto: Record<number, number> = {};
 
     for (const item of items) {
-      const presentacion = await prisma.presentaciones_producto.findUnique({
-        where: { id: item.presentacion_id },
-        include: { producto: true },
-      });
-
+      const pid = Number(item.presentacion_id);
+      const presentacion = presMap[pid];
       if (!presentacion) {
-        return res.status(404).json({
-          message: `Presentación ${item.presentacion_id} no encontrada`,
-        });
+        return res.status(404).json({ message: `Presentación ${pid} no encontrada` });
+      }
+      if (!presentacion.activo) {
+        return res.status(400).json({ message: `La presentación "${presentacion.nombre}" está desactivada` });
       }
 
-      const itemSubtotal = Number(presentacion.precio_unitario) * item.cantidad;
+      const cantidad = Number(item.cantidad);
+      const itemSubtotal = Number(presentacion.precio_unitario) * cantidad;
       subtotal += itemSubtotal;
+      demandaPorProducto[presentacion.producto_id] =
+        (demandaPorProducto[presentacion.producto_id] || 0) + Number(presentacion.factor_a_base) * cantidad;
 
       detalleData.push({
         producto_id: presentacion.producto_id,
-        presentacion_id: item.presentacion_id,
-        cantidad_presentacion: item.cantidad,
+        presentacion_id: pid,
+        cantidad_presentacion: cantidad,
         precio_unitario: presentacion.precio_unitario,
         precio_compra: presentacion.producto?.precio_compra ?? 0,
         subtotal: itemSubtotal,
       });
     }
 
-    // Calcular descuento y total
-    const descuentoPorcentajeVal = descuento_porcentaje || 0;
+    const productIds = Object.keys(demandaPorProducto).map(Number);
+    const productos = await prisma.productos.findMany({ where: { id: { in: productIds } } });
+    const insuficientes = productos
+      .filter((p) => demandaPorProducto[p.id] > Number(p.stock_actual || 0))
+      .map((p) => ({
+        producto_id: p.id,
+        nombre: p.nombre,
+        disponible: Number(p.stock_actual || 0),
+        requerido: demandaPorProducto[p.id],
+      }));
+    if (insuficientes.length > 0) {
+      return res.status(409).json({ message: "Stock insuficiente", error: "Stock insuficiente", details: insuficientes });
+    }
+
     const descuentoMonto = (subtotal * descuentoPorcentajeVal) / 100;
     const total = subtotal - descuentoMonto;
 
-    // Crear la venta con sus detalles
-    const venta = await prisma.ventas.create({
-      data: {
-        usuario_id,
-        fecha: new Date(),
-        subtotal,
-        descuento_porcentaje: descuentoPorcentajeVal,
-        descuento_monto: descuentoMonto,
-        total,
-        metodo_pago,
-        detalle: {
-          create: detalleData,
+    // Venta, stock y movimientos en una sola transacción
+    const venta = await prisma.$transaction(async (tx) => {
+      const created = await tx.ventas.create({
+        data: {
+          usuario_id: Number(usuario_id),
+          fecha: new Date(),
+          subtotal,
+          descuento_porcentaje: descuentoPorcentajeVal,
+          descuento_monto: descuentoMonto,
+          total,
+          metodo_pago,
+          detalle: { create: detalleData },
         },
-      },
-      include: {
-        detalle: {
-          include: {
-            producto: true,
-            presentacion: true,
+        include: {
+          detalle: { include: { producto: true, presentacion: true } },
+          usuario: { select: { id: true, nombre: true, usuario: true } },
+        },
+      });
+
+      for (const prodId of productIds) {
+        await tx.productos.update({
+          where: { id: prodId },
+          data: { stock_actual: { decrement: demandaPorProducto[prodId] } },
+        });
+      }
+
+      for (const d of detalleData) {
+        await tx.inventario_movimientos.create({
+          data: {
+            producto_id: d.producto_id,
+            presentacion_id: d.presentacion_id,
+            tipo_movimiento: "salida",
+            cantidad_base: Number(presMap[d.presentacion_id].factor_a_base) * d.cantidad_presentacion,
+            fecha: new Date(),
+            comentario: `Venta #${created.id}`,
           },
-        },
-        usuario: {
-          select: {
-            id: true,
-            nombre: true,
-            usuario: true,
-          },
-        },
-      },
+        });
+      }
+
+      return created;
     });
 
-    // Agregar información de descuento a la respuesta
-    const ventaConDescuento = {
+    return res.status(200).json({
       ...venta,
       subtotal,
       descuento_porcentaje: descuentoPorcentajeVal,
       descuento_monto: descuentoMonto,
-    };
-
-    // Actualizar inventario y crear movimientos
-    for (const item of items) {
-      const presentacion = await prisma.presentaciones_producto.findUnique({
-        where: { id: item.presentacion_id },
-      });
-
-      const cantidadBase = Number(presentacion.factor_a_base) * item.cantidad;
-
-      // Actualizar stock
-      await prisma.productos.update({
-        where: { id: presentacion.producto_id },
-        data: {
-          stock_actual: {
-            decrement: cantidadBase,
-          },
-        },
-      });
-
-      // Registrar movimiento de inventario
-      await prisma.inventario_movimientos.create({
-        data: {
-          producto_id: presentacion.producto_id,
-          presentacion_id: item.presentacion_id,
-          tipo_movimiento: "salida",
-          cantidad_base: cantidadBase,
-          fecha: new Date(),
-          comentario: `Venta #${venta.id}`,
-        },
-      });
-    }
-
-    return res.status(200).json(ventaConDescuento);
+    });
   } catch (error) {
     console.error("Error creating sale:", error);
     return res.status(500).json({ message: "Error al crear la venta", error: error.message });

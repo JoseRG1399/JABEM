@@ -186,45 +186,18 @@ export default function Ventas() {
     }
   };
 
-  // Obtener precio base por kg del producto (busca "Kg suelto" o presentación base en kg)
+  // Presentación base en kg para venta por peso: debe ser en kg con factor 1:1.
+  // Presentaciones en kg con otro factor (p. ej. costal de 25 kg) NO sirven: su precio
+  // es por presentación, no por kg, y el stock se descontaría con ese factor.
+  const getPresentacionBaseKg = (producto: Producto) =>
+    producto.presentaciones.find(
+      (p) => p.unidad === "kg" && Number(p.factor_a_base) === 1
+    );
+
+  // Precio por kg del producto (0 si no tiene presentación base en kg)
   const getPrecioBaseKg = (producto: Producto) => {
-    // Primero buscar presentación base en kg (factor 1:1)
-    let presentacionBase = producto.presentaciones.find(
-      (p) => p.unidad === "kg" && Number(p.factor_a_base) === 1
-    );
-
-    // Si no existe, buscar cualquier presentación en kg marcada como default
-    if (!presentacionBase) {
-      presentacionBase = producto.presentaciones.find(
-        (p) => p.unidad === "kg" && p.es_default
-      );
-    }
-
-    // Si aún no existe, buscar la primera presentación en kg
-    if (!presentacionBase) {
-      presentacionBase = producto.presentaciones.find((p) => p.unidad === "kg");
-    }
-
-    return presentacionBase ? Number(presentacionBase.precio_unitario) : 0;
-  };
-
-  // Obtener la presentación base en kg para usar en ventas por peso
-  const getPresentacionBaseKg = (producto: Producto) => {
-    let presentacionBase = producto.presentaciones.find(
-      (p) => p.unidad === "kg" && Number(p.factor_a_base) === 1
-    );
-
-    if (!presentacionBase) {
-      presentacionBase = producto.presentaciones.find(
-        (p) => p.unidad === "kg" && p.es_default
-      );
-    }
-
-    if (!presentacionBase) {
-      presentacionBase = producto.presentaciones.find((p) => p.unidad === "kg");
-    }
-
-    return presentacionBase;
+    const base = getPresentacionBaseKg(producto);
+    return base ? Number(base.precio_unitario) : 0;
   };
 
   const addToCart = () => {
@@ -249,7 +222,7 @@ export default function Ventas() {
           icon: "error",
           title: "Producto sin precio por kg",
           html: `
-            <p>Este producto no tiene una presentación en kilogramos.</p>
+            <p>Este producto no tiene una presentación en kilogramos con factor 1.</p>
             <p class="text-sm text-gray-600 mt-2">Asegúrate de que el producto tenga una presentación "Kg suelto" con precio definido.</p>
           `,
         });

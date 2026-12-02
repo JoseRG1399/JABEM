@@ -168,16 +168,47 @@ ipcMain.handle(
         if (!nombre || !usuario || !password || !rol) {
           return { ok: false, error: "Faltan campos requeridos" };
         }
-        const password_hash = await bcrypt.hash(password, 10);
-        const nuevo = await prisma.usuarios.create({
-          data: { nombre, usuario, password_hash, rol, activo: true },
-        });
-        return { ok: true, data: { id: nuevo.id } };
+        if (rol !== "admin" && rol !== "vendedor") return { ok: false, error: "Rol inválido" };
+        try {
+          const password_hash = await bcrypt.hash(String(password), 10);
+          const nuevo = await prisma.usuarios.create({
+            data: { nombre: String(nombre).trim(), usuario: String(usuario).trim(), password_hash, rol, activo: true },
+          });
+          return { ok: true, data: { id: nuevo.id } };
+        } catch (e: any) {
+          if (e && e.code === "P2002") return { ok: false, error: "El nombre de usuario ya existe" };
+          throw e;
+        }
+      }
+
+      if (reqPath === "/api/usuarios/actualizar" && method === "PUT") {
+        const { id, nombre, usuario, rol, activo } = body;
+        if (!id || !nombre || !usuario || !rol) return { ok: false, error: "Faltan campos requeridos" };
+        try {
+          await prisma.usuarios.update({
+            where: { id: Number(id) },
+            data: { nombre, usuario, rol, ...(activo !== undefined ? { activo: Boolean(activo) } : {}) },
+          });
+          return { ok: true, data: { id } };
+        } catch (e: any) {
+          if (e && e.code === "P2002") return { ok: false, error: "El nombre de usuario ya existe" };
+          throw e;
+        }
       }
 
       if (reqPath === "/api/usuarios/eliminar" && method === "DELETE") {
         const { id } = body;
         if (!id) return { ok: false, error: "ID requerido" };
+        const objetivo = await prisma.usuarios.findUnique({ where: { id: Number(id) } });
+        if (!objetivo) return { ok: false, error: "Usuario no encontrado" };
+        if (objetivo.rol === "admin") {
+          const admins = await prisma.usuarios.count({ where: { rol: "admin", id: { not: Number(id) } } });
+          if (admins === 0) return { ok: false, error: "No se puede eliminar al único administrador" };
+        }
+        const ventasUsuario = await prisma.ventas.count({ where: { usuario_id: Number(id) } });
+        if (ventasUsuario > 0) {
+          return { ok: false, error: "El usuario tiene ventas registradas y no puede eliminarse. Desactívelo en su lugar." };
+        }
         await prisma.usuarios.delete({ where: { id: Number(id) } });
         return { ok: true, data: { id } };
       }
@@ -263,7 +294,14 @@ ipcMain.handle(
       if (reqPath === "/api/productregister/productos-eliminar" && method === "DELETE") {
         const { id } = body || {};
         if (!id) return { ok: false, error: "ID requerido" };
-        await prisma.productos.delete({ where: { id: Number(id) } });
+        try {
+          await prisma.productos.delete({ where: { id: Number(id) } });
+        } catch (e: any) {
+          if (e && e.code === "P2003") {
+            return { ok: false, error: "El producto tiene ventas, movimientos o presentaciones asociados y no puede eliminarse." };
+          }
+          throw e;
+        }
   return ok({ id });
       }
 
@@ -389,8 +427,10 @@ ipcMain.handle(
           const { producto_id, presentacion_id, cantidad, tipo, razon } = body || {};
           if (!producto_id || !cantidad || !tipo) return { ok: false, error: 'Faltan campos requeridos' };
 
+          if (!['entrada', 'salida', 'ajuste'].includes(tipo)) return { ok: false, error: 'Tipo de movimiento inválido' };
+
           const qty = Number(cantidad);
-          if (isNaN(qty) || qty === 0) return { ok: false, error: 'Cantidad inválida' };
+          if (!Number.isFinite(qty) || qty <= 0) return { ok: false, error: 'Cantidad inválida' };
 
           const producto = await prisma.productos.findUnique({ where: { id: Number(producto_id) } });
           if (!producto) return { ok: false, error: 'Producto no encontrado' };
@@ -399,6 +439,7 @@ ipcMain.handle(
           if (tipo === 'entrada') nuevoStock += qty;
           else if (tipo === 'salida') nuevoStock -= qty;
           else if (tipo === 'ajuste') nuevoStock = qty;
+          if (nuevoStock < 0) return { ok: false, error: 'El stock no puede quedar negativo' };
 
           const stockValue = PrismaLib && PrismaLib.Decimal ? new PrismaLib.Decimal(nuevoStock) : Number(nuevoStock);
           await prisma.productos.update({ where: { id: Number(producto_id) }, data: { stock_actual: stockValue } });
@@ -466,6 +507,17 @@ ipcMain.handle(
             return { ok: false, error: 'Datos incompletos' };
           }
 
+          for (const it of items) {
+            const c = Number(it && it.cantidad);
+            if (!it || !Number.isFinite(c) || c <= 0 || !Number(it.presentacion_id)) {
+              return { ok: false, error: 'Cantidad o presentación inválida en el carrito' };
+            }
+          }
+          const descPct = Number(descuento_porcentaje || 0);
+          if (!Number.isFinite(descPct) || descPct < 0 || descPct > 100) {
+            return { ok: false, error: 'El descuento debe estar entre 0 y 100' };
+          }
+
           // 1) Cargar todas las presentaciones involucradas en una sola consulta
           const presentacionIds = Array.from(new Set(items.map((it: any) => Number(it.presentacion_id))));
           const presentaciones = await prisma.presentaciones_producto.findMany({ where: { id: { in: presentacionIds } }, include: { producto: true } });
@@ -475,6 +527,7 @@ ipcMain.handle(
           // Verificar que todas las presentaciones existan
           for (const pid of presentacionIds) {
             if (!presMap[pid]) return { ok: false, error: `Presentación ${pid} no encontrada` };
+            if (presMap[pid].activo === false) return { ok: false, error: `La presentación "${presMap[pid].nombre}" está desactivada` };
           }
 
           // 2) Calcular demanda agregada por producto en unidades base
@@ -527,7 +580,7 @@ ipcMain.handle(
           }
 
           // 5) Todo ok: crear venta + detalle y actualizar stock + movimientos dentro de una transacción
-          const descuentoPorcentajeVal = descuento_porcentaje || 0;
+          const descuentoPorcentajeVal = descPct;
           const descuentoMonto = (subtotal * descuentoPorcentajeVal) / 100;
           const total = subtotal - descuentoMonto;
 
@@ -718,8 +771,10 @@ ipcMain.handle(
                 
                 // Promedios ponderados
                 const nuevaCantidad = item.cantidad + cantidadPresentacion;
-                item.precioVenta = ((item.precioVenta * item.cantidad) + (precioVentaUnitario * cantidadPresentacion)) / nuevaCantidad;
-                item.precioFinal = ((item.precioFinal * item.cantidad) + (precioFinalUnitario * cantidadPresentacion)) / nuevaCantidad;
+                if (nuevaCantidad > 0) {
+                  item.precioVenta = ((item.precioVenta * item.cantidad) + (precioVentaUnitario * cantidadPresentacion)) / nuevaCantidad;
+                  item.precioFinal = ((item.precioFinal * item.cantidad) + (precioFinalUnitario * cantidadPresentacion)) / nuevaCantidad;
+                }
                 item.cantidad = nuevaCantidad;
                 item.costo += costoTotal;
                 
@@ -1053,7 +1108,7 @@ function getPrisma(): PrismaClientType {
       throw new Error("DATABASE_URL no inicializada: dbPath vacío");
     }
     // Asegura que Prisma apunte a la DB del usuario
-    process.env.DATABASE_URL = `file:${dbPath.replace(/\\\\/g, "/")}`;
+    process.env.DATABASE_URL = `file:${dbPath.replace(/\\/g, "/")}`;
     // Important: require at runtime to avoid webpack bundling
     // Try normal require first; if the app is packaged inside an asar the
     // @prisma/client runtime may be unpacked to app.asar.unpacked and Node's
@@ -1365,6 +1420,9 @@ ipcMain.handle("auth:login", async (_event, payload: { usuario: string; password
     const ok = await bcrypt.compare(password, user.password_hash);
     if (!ok) {
       return { ok: false, error: "Usuario o contraseña inválidos" };
+    }
+    if (!user.activo) {
+      return { ok: false, error: "Usuario desactivado" };
     }
     // Retorna info mínima del usuario
     return {

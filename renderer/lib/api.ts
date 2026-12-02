@@ -51,6 +51,10 @@ export async function apiFetch<T = any>(path: string, opts?: RequestInit): Promi
       const json = await res.json();
       // If server returns {ok:true,data:...} keep it, otherwise wrap
       if (json && typeof json === 'object' && ('ok' in json)) return json as ApiResponse<T>;
+      if (!res.ok) {
+        const msg = json && (json.error || json.message);
+        return { ok: false, error: msg || `HTTP ${res.status}` } as ApiResponse<T>;
+      }
       return { ok: res.ok, data: json } as ApiResponse<T>;
     } catch (err) {
       return { ok: res.ok, data: undefined as any };
@@ -70,7 +74,11 @@ export type ApiOptions = {
 
 export async function apiCall<T = any>(path: string, opts: ApiOptions = {}): Promise<T> {
   const method = opts.method || 'GET';
-  const isElectron = typeof (window as any).ipc?.invoke === 'function';
+  // api:call solo existe en el build empaquetado (app://); en desarrollo se usa Next API
+  const isElectron =
+    typeof window !== 'undefined' &&
+    window.location.protocol === 'app:' &&
+    typeof (window as any).ipc?.invoke === 'function';
 
   if (isElectron) {
     // Producción: usa IPC

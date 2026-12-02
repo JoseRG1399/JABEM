@@ -24,6 +24,9 @@ export default async function handler(req, res) {
     if (!valid) {
       return res.status(401).json({ error: 'Usuario o contraseña incorrectos' });
     }
+    if (!user.activo) {
+      return res.status(403).json({ error: 'Usuario desactivado' });
+    }
     // Devolver solo los datos necesarios
     return res.status(200).json({
       id: user.id,
