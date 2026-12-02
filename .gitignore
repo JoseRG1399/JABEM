@@ -25,3 +25,7 @@ dist
 # salidas de compilación
 renderer/app
 *.tsbuildinfo
+
+# llaves de licencias: nunca al repositorio
+*.llave
+*.lic

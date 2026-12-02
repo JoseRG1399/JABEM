@@ -4,6 +4,7 @@ import Image from "next/image";
 import { useRouter } from "next/router";
 import { Eye, EyeOff } from "lucide-react";
 import ThemeToggle from "../components/ThemeToggle";
+import LicenciaPanel, { textoPrueba, useLicencia } from "../components/LicenciaPanel";
 import apiFetch from "../lib/api";
 
 const campo = "mt-1 w-full rounded-xl border border-line bg-surface px-4 py-3 text-lg font-normal text-ink outline-none focus:border-brand focus:ring-4 focus:ring-brand/20";
@@ -43,6 +44,8 @@ export default function HomePage() {
   const [confirmar, setConfirmar] = React.useState("");
   const [mayusculas, setMayusculas] = React.useState(false);
   const [tienda, setTienda] = React.useState<any>(null);
+  const [licencia, setLicencia] = useLicencia();
+  const [activando, setActivando] = React.useState(false);
 
   // Datos públicos de la tienda (disponibles sin sesión)
   React.useEffect(() => {
@@ -156,7 +159,14 @@ export default function HomePage() {
             </div>
 
             {/* Cambio obligatorio de contraseña (clave temporal) */}
-            {pendiente ? (
+            {activando ? (
+              <div className="space-y-3">
+                <LicenciaPanel licencia={licencia} onCambio={setLicencia} />
+                <button type="button" onClick={() => setActivando(false)} className="w-full text-sm font-semibold text-brand-text underline">
+                  Volver al inicio de sesión
+                </button>
+              </div>
+            ) : pendiente ? (
               <form onSubmit={handleCambio} className="space-y-4">
                 <p className="text-sm text-ink">
                   Hola, <span className="font-semibold">{pendiente.nombre}</span>. Por seguridad debes elegir una contraseña nueva antes de continuar.
@@ -204,6 +214,13 @@ export default function HomePage() {
                   {loading ? "Ingresando..." : "Entrar"}
                 </button>
               </form>
+            )}
+
+            {licencia && licencia.tipo !== "activada" && !activando && (
+              <button type="button" onClick={() => setActivando(true)}
+                className={`mt-4 w-full rounded-lg px-3 py-2 text-sm font-semibold ${licencia.tipo === "vencida" ? "bg-red-50 text-red-700" : "bg-yellow-50 text-yellow-700"}`}>
+                {textoPrueba(licencia)}. Activar licencia
+              </button>
             )}
           </div>
           <p className="absolute bottom-4 text-xs text-muted">© {new Date().getFullYear()} JABEM</p>

@@ -4,6 +4,7 @@ import { app, BrowserWindow, ipcMain } from "electron";
 import serve from "electron-serve";
 import { createWindow } from "./helpers";
 import { iniciarRespaldos, respaldoAutomatico } from "./respaldos";
+import { iniciarLicencias, motivoSinVentas } from "./licencias";
 // Use type-only imports to avoid bundling at build time
 import type { PrismaClient as PrismaClientType } from "@prisma/client";
 import bcrypt from "bcryptjs";
@@ -518,6 +519,9 @@ ipcMain.handle(
       // SALES - crear venta (lógica compartida: shared/ventas-crear.ts) ---------
       if (reqPath === "/api/sales" && method === "POST") {
         try {
+          // Sin licencia y con la prueba vencida no se registran ventas; lo demás sigue disponible
+          const sinLicencia = motivoSinVentas();
+          if (sinLicencia) return { ok: false, error: sinLicencia };
           const r = await crearVenta(prisma, body);
           return r.ok ? ok(r.data) : { ok: false, error: r.error, ...(r.details ? { details: r.details } : {}) };
         } catch (err) {
@@ -1280,6 +1284,8 @@ function getPrisma(): PrismaClientType {
   try {
     if (typeof _resolveDbReady === 'function') _resolveDbReady();
   } catch (e) { /* ignore */ }
+
+  iniciarLicencias();
 
   // Respaldos: uno al arrancar, cada pocas horas y al cerrar
   iniciarRespaldos({

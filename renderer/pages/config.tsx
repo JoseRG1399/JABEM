@@ -2,9 +2,10 @@ import React, { useEffect, useState } from "react";
 import apiFetch from "../lib/api";
 import Swal from "sweetalert2";
 import { useRouter } from "next/router";
-import { DatabaseBackup, Palette, Store } from "lucide-react";
+import { DatabaseBackup, KeyRound, Palette, Store } from "lucide-react";
 import AppearancePanel from "../components/AppearancePanel";
 import RespaldosPanel from "../components/RespaldosPanel";
+import LicenciaPanel, { useLicencia } from "../components/LicenciaPanel";
 
 const MONEDAS: { code: string; label: string }[] = [
   { code: "MXN", label: "MXN · Peso mexicano" },
@@ -18,7 +19,7 @@ const MONEDAS: { code: string; label: string }[] = [
   { code: "CRC", label: "CRC · Colón costarricense" },
 ];
 
-type Tab = "tienda" | "apariencia" | "respaldos";
+type Tab = "tienda" | "apariencia" | "respaldos" | "licencia";
 
 const inputCls = "w-full rounded-xl border border-line bg-surface px-3 py-2 text-ink focus:border-brand focus:ring-4 focus:ring-brand/15 outline-none";
 const labelCls = "block text-sm font-medium text-brand-text mb-1";
@@ -26,6 +27,7 @@ const labelCls = "block text-sm font-medium text-brand-text mb-1";
 export default function ConfiguracionPage() {
   const router = useRouter();
   const [tab, setTab] = useState<Tab>("tienda");
+  const [licencia, setLicencia] = useLicencia();
   const [form, setForm] = useState({
     nombre_empresa: "",
     logo: "",
@@ -117,6 +119,7 @@ export default function ConfiguracionPage() {
           {tabBtn("tienda", "Tienda", Store)}
           {tabBtn("apariencia", "Apariencia", Palette)}
           {tabBtn("respaldos", "Respaldos", DatabaseBackup)}
+          {tabBtn("licencia", "Licencia", KeyRound)}
         </div>
 
         <div key={tab} className="step-enter rounded-xl border border-line bg-surface p-8 shadow-soft">
@@ -124,6 +127,8 @@ export default function ConfiguracionPage() {
             <AppearancePanel />
           ) : tab === "respaldos" ? (
             <RespaldosPanel />
+          ) : tab === "licencia" ? (
+            <LicenciaPanel licencia={licencia} onCambio={setLicencia} />
           ) : loading ? (
             <p className="text-muted">Cargando...</p>
           ) : (
