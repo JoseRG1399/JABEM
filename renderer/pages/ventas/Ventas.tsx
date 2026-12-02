@@ -532,10 +532,14 @@ export default function Ventas() {
   };
 
   const formatCurrency = (amount: number) => {
-    return new Intl.NumberFormat("es-MX", {
-      style: "currency",
-      currency: "MXN",
-    }).format(amount);
+    try {
+      return new Intl.NumberFormat("es-MX", {
+        style: "currency",
+        currency: empresa?.moneda || "MXN",
+      }).format(amount);
+    } catch {
+      return `$${Number(amount || 0).toFixed(2)}`; // código de moneda inválido en la configuración
+    }
   };
 
   // Función auxiliar para validar y convertir precios

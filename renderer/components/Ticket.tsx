@@ -5,25 +5,25 @@ import Swal from "sweetalert2";
 interface TicketProps {
   sale?: any; // puede venir undefined
   onClose: () => void;
-  empresa?: { nombre_empresa: string; direccion: string; telefono: string; rfc?: string };
+  empresa?: { nombre_empresa: string; direccion: string; telefono: string; rfc?: string; moneda?: string };
 }
 
 export default function Ticket({ sale, onClose, empresa }: TicketProps) {
   const ticketRef = useRef<HTMLDivElement>(null);
   const [hasAutoPrinted, setHasAutoPrinted] = useState(false);
 
-  // Si no hay sale, no renders nada (evita errores)
-  if (!sale) return null;
-
   useEffect(() => {
-    if (!hasAutoPrinted) {
+    if (sale && !hasAutoPrinted) {
       const t = setTimeout(() => {
         handlePrint();
         setHasAutoPrinted(true);
       }, 500);
       return () => clearTimeout(t);
     }
-  }, [hasAutoPrinted]);
+  }, [hasAutoPrinted, sale]);
+
+  // Si no hay sale, no renderiza nada (después de los hooks para respetar su orden)
+  if (!sale) return null;
 
   const handlePrint = () => {
     if (!ticketRef.current) return;
@@ -44,6 +44,7 @@ export default function Ticket({ sale, onClose, empresa }: TicketProps) {
         .ticket-total { margin-top:10px; padding-top:10px; border-top:2px dashed #000; }
         .total-row { display:flex; justify-content:space-between; font-size:14px; font-weight:bold; margin:5px 0; }
         .ticket-footer { text-align:center; margin-top:15px; padding-top:10px; border-top:1px dashed #000; font-size:11px; }
+        .font-bold { font-weight:bold; }
         @media print { body { padding:0; } }
       </style></head>
       <body>${ticketRef.current.innerHTML}</body></html>
@@ -69,8 +70,17 @@ export default function Ticket({ sale, onClose, empresa }: TicketProps) {
   const formatDate = (date: string | Date) =>
     new Date(date).toLocaleString("es-MX", { year:"numeric", month:"2-digit", day:"2-digit", hour:"2-digit", minute:"2-digit" });
 
-  const formatCurrency = (n: number) =>
-    new Intl.NumberFormat("es-MX", { style: "currency", currency: "MXN" }).format(n || 0);
+  const formatCurrency = (n: number) => {
+    try {
+      return new Intl.NumberFormat("es-MX", { style: "currency", currency: empresa?.moneda || "MXN" }).format(n || 0);
+    } catch {
+      return `$${Number(n || 0).toFixed(2)}`; // código de moneda inválido en la configuración
+    }
+  };
+
+  // Enteros sin decimales; fraccionarios (peso) hasta 3 decimales
+  const formatQty = (n: number) =>
+    Number.isInteger(n) ? String(n) : n.toFixed(3).replace(/0+$/, "").replace(/\.$/, "");
 
   const metodoPagoLabel: Record<string,string> = {
     efectivo: "Efectivo", tarjeta: "Tarjeta", transferencia: "Transferencia"
@@ -87,9 +97,9 @@ export default function Ticket({ sale, onClose, empresa }: TicketProps) {
 
           <div ref={ticketRef} className="ticket-content">
             <div className="ticket-header">
-              <h2>{empresa?.nombre_empresa || "La Forrajera Feliz"}</h2>
-              <p>{empresa?.direccion || "Toluca, MX"}</p>
-              <p>Tel: {empresa?.telefono || "722-123-4567"}</p>
+              <h2>{empresa?.nombre_empresa || "JABEM"}</h2>
+              {empresa?.direccion ? <p>{empresa.direccion}</p> : null}
+              {empresa?.telefono ? <p>Tel: {empresa.telefono}</p> : null}
               {empresa?.rfc ? <p>RFC: {empresa.rfc}</p> : null}
             </div>
 
@@ -108,7 +118,7 @@ export default function Ticket({ sale, onClose, empresa }: TicketProps) {
                     <div className="item-name">{item?.producto?.nombre ?? "-"}</div>
                     <div className="item-details">
                       <span>
-                        {Number(item?.cantidad_presentacion ?? 0).toFixed(2)} x {item?.presentacion?.nombre || "unidad"}
+                        {formatQty(Number(item?.cantidad_presentacion ?? 0))} x {item?.presentacion?.nombre || "unidad"}
                       </span>
                       <span>{formatCurrency(Number(item?.precio_unitario ?? 0))}</span>
                     </div>

@@ -66,6 +66,7 @@ export default function HistoricoPage() {
 
   async function fetchHistorico() {
     if (!start || !end) return Swal.fire('Error', 'Selecciona rango de fechas', 'error');
+    if (end < start) return Swal.fire('Error', 'La fecha fin no puede ser anterior a la de inicio', 'error');
     try {
       setLoading(true);
       const res = await apiFetch(`/api/reportes/ventas-historico?start=${encodeURIComponent(start)}&end=${encodeURIComponent(end)}`);
@@ -268,7 +269,7 @@ export default function HistoricoPage() {
                 className="text-xs bg-gray-300 rounded-full w-4 h-4 flex items-center justify-center"
               >?</button>
             </div>
-            <div className="text-xl font-semibold text-[#0EA5A5]">{totalUnidades}</div>
+            <div className="text-xl font-semibold text-[#0EA5A5]">{formatNumber(totalUnidades)}</div>
           </div>
           <div className="p-4 rounded-lg bg-[#F2F0EB]">
             <div className="flex items-center justify-between">
@@ -311,7 +312,7 @@ export default function HistoricoPage() {
               </div>
               <div className="text-center">
                 <div className="text-xs text-gray-500 mb-1">Pérdida de margen (%)</div>
-                <div className="font-semibold text-red-600">{data.resumenDescuentos.perdidaMargenPorcentaje.toFixed(1)}%</div>
+                <div className="font-semibold text-red-600">{Number(data.resumenDescuentos.perdidaMargenPorcentaje || 0).toFixed(1)}%</div>
               </div>
             </div>
           </div>
@@ -459,12 +460,12 @@ export default function HistoricoPage() {
                                 <td className="px-4 py-3 font-medium">{p.nombre}</td>
                                 <td className="px-4 py-3 text-center font-semibold text-blue-600">{formatNumber(p.cantidad || 0)}</td>
                                 <td className="px-4 py-3 text-right">{formatCurrency(Number(p.precioVenta || 0))}</td>
-                                <td className="px-4 py-3 text-right text-orange-600 font-semibold">{p.descuentoPorcentaje.toFixed(1)}%</td>
+                                <td className="px-4 py-3 text-right text-orange-600 font-semibold">{Number(p.descuentoPorcentaje || 0).toFixed(1)}%</td>
                                 <td className="px-4 py-3 text-right font-semibold">{formatCurrency(Number(p.precioFinal || 0))}</td>
                                 <td className="px-4 py-3 text-right font-semibold text-purple-600">{formatCurrency(Number(p.precioFinal * p.cantidad || 0))}</td>
                                 <td className="px-4 py-3 text-right text-red-600">{formatCurrency(Number(p.costo || 0))}</td>
                                 <td className="px-4 py-3 text-right text-green-600 font-semibold">{formatCurrency(Number(p.ganancia || 0))}</td>
-                                <td className="px-4 py-3 text-right font-semibold">{p.margenPorcentaje.toFixed(1)}%</td>
+                                <td className="px-4 py-3 text-right font-semibold">{Number(p.margenPorcentaje || 0).toFixed(1)}%</td>
                               </tr>
                             ))}
                           </>

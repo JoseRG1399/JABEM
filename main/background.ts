@@ -656,10 +656,48 @@ ipcMain.handle(
       }
 
       if (reqPath === "/api/alta-productos/presentaciones" && method === "POST") {
-        const payload = Array.isArray(body) ? body : [];
+        const payload = Array.isArray(body) ? body : body && typeof body === "object" && Object.keys(body).length ? [body] : [];
         if (!payload.length) return { ok: false, error: "Datos inválidos" };
-        const created = await prisma.presentaciones_producto.createMany({ data: payload });
-  return ok(created);
+
+        const normalizados: any[] = [];
+        for (let i = 0; i < payload.length; i++) {
+          const p: any = payload[i] || {};
+          const producto_id = Number(p.producto_id);
+          const nombre = String(p.nombre ?? "").trim();
+          const unidad = String(p.unidad ?? "").trim();
+          const factor = Number(p.factor_a_base);
+          const precio = Number(p.precio_unitario);
+          if (!producto_id) return { ok: false, error: `[#${i + 1}] producto_id es obligatorio` };
+          if (!nombre) return { ok: false, error: `[#${i + 1}] nombre es obligatorio` };
+          if (!["kg", "bulto", "pieza"].includes(unidad)) return { ok: false, error: `[#${i + 1}] unidad inválida` };
+          if (!(factor > 0)) return { ok: false, error: `[#${i + 1}] factor_a_base debe ser > 0` };
+          if (!(precio >= 0)) return { ok: false, error: `[#${i + 1}] precio_unitario debe ser >= 0` };
+          normalizados.push({
+            producto_id,
+            nombre,
+            unidad,
+            factor_a_base: factor,
+            precio_unitario: precio,
+            codigo_barras: p.codigo_barras ? String(p.codigo_barras).trim() : null,
+            es_default: Boolean(p.es_default),
+            activo: p.activo === undefined ? true : Boolean(p.activo),
+          });
+        }
+
+        try {
+          const created = await prisma.$transaction(async (tx: any) => {
+            // Un solo default por producto: si la tanda trae uno, limpia los previos
+            const conDefault = Array.from(new Set(normalizados.filter((n) => n.es_default).map((n) => n.producto_id)));
+            for (const pid of conDefault) {
+              await tx.presentaciones_producto.updateMany({ where: { producto_id: pid, es_default: true }, data: { es_default: false } });
+            }
+            return tx.presentaciones_producto.createMany({ data: normalizados });
+          });
+          return ok(created);
+        } catch (e: any) {
+          if (e && e.code === "P2002") return { ok: false, error: "Código de barras duplicado" };
+          throw e;
+        }
       }
 
       // CONFIGURACIÓN ------------------------------------------------------
@@ -830,6 +868,8 @@ ipcMain.handle(
 
           const startDate = parseLocalDate(start);
           const endDate = parseLocalDate(end);
+          if (isNaN(startDate.getTime()) || isNaN(endDate.getTime())) return { ok: false, error: 'Fechas inválidas (YYYY-MM-DD)' };
+          if (endDate < startDate) return { ok: false, error: 'La fecha fin no puede ser anterior a la de inicio' };
           const endExclusive = nextDayLocal(endDate);
 
           // Obtener ventas del período con sus detalles

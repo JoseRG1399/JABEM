@@ -299,7 +299,7 @@ export default function ReportesPage() {
   const empContacto = empresa?.telefono ? `<div style="font-size:11px;margin-top:2px">Tel: ${escapeHtml(empresa.telefono)}</div>` : '';
   const totalGananciaStr = formatCurrency(totalGanancia);
   const headerRow = `<div style="display:flex;justify-content:space-between;padding:4px 0;font-size:12px;line-height:1.1;font-weight:700"><div style="flex:1">Producto</div><div style="min-width:60px;text-align:right">Cant.</div><div style="min-width:80px;text-align:right;margin-left:8px">Total</div></div><div class="divider"></div>`;
-  const html = `<!doctype html><html><head><meta charset="utf-8"><title>Ticket</title><style>@page{size:80mm auto;margin:5mm}body{font-family:monospace;font-size:12px;width:80mm;padding:6mm;margin:0} .center{text-align:center} .divider{border-top:1px dashed #000;margin:6px 0}</style></head><body><div class="center" style="font-weight:700;font-size:14px">${softwareName}</div>${storeNameHtml}${empLinea2}${empContacto} ${titleReport}<div class="center" style="font-size:11px;margin-top:6px">Fecha y hora: ${fechaStr}</div><div class="divider"></div>${headerRow}${htmlRows}<div class="divider"></div><div style="display:flex;justify-content:space-between;padding-top:6px;font-size:13px;font-weight:700"><div>Total</div><div style="min-width:80px;text-align:right">${totalGeneral}</div></div><div style="display:flex;justify-content:space-between;padding-top:4px;font-size:12px;font-weight:700"><div>Total ganancia</div><div style="min-width:80px;text-align:right">${totalGananciaStr}</div></div></body></html>`;
+  const html = `<!doctype html><html><head><meta charset="utf-8"><title>Ticket</title><style>@page{size:80mm auto;margin:5mm}body{font-family:monospace;font-size:12px;width:80mm;padding:6mm;margin:0} .center{text-align:center} .divider{border-top:1px dashed #000;margin:6px 0}</style></head><body><div class="center" style="font-weight:700;font-size:14px">${softwareName}</div>${storeNameHtml}${empLinea2}${empContacto}<div class="center" style="font-weight:700;margin-top:6px">${titleReport}</div><div class="center" style="font-size:11px;margin-top:6px">Fecha y hora: ${fechaStr}</div><div class="divider"></div>${headerRow}${htmlRows}<div class="divider"></div><div style="display:flex;justify-content:space-between;padding-top:6px;font-size:13px;font-weight:700"><div>Total</div><div style="min-width:80px;text-align:right">${totalGeneral}</div></div><div style="display:flex;justify-content:space-between;padding-top:4px;font-size:12px;font-weight:700"><div>Total ganancia</div><div style="min-width:80px;text-align:right">${totalGananciaStr}</div></div></body></html>`;
 
       const w = window.open('', '_blank', 'toolbar=0,location=0,menubar=0');
       if (!w) {
@@ -454,7 +454,7 @@ export default function ReportesPage() {
                     <td className="px-4 py-2 font-semibold">{formatCurrency(data.resumenDescuentos.totalSinDescuento)}</td>
                     <td className="px-4 py-2 font-semibold">{formatCurrency(data.resumenDescuentos.totalConDescuento)}</td>
                     <td className="px-4 py-2 font-semibold text-red-600">{formatCurrency(data.resumenDescuentos.diferenciaDinero)}</td>
-                    <td className="px-4 py-2 font-semibold text-red-600">{data.resumenDescuentos.perdidaMargenPorcentaje.toFixed(2)}%</td>
+                    <td className="px-4 py-2 font-semibold text-red-600">{Number(data.resumenDescuentos.perdidaMargenPorcentaje || 0).toFixed(2)}%</td>
                   </tr>
                 </tbody>
               </table>
@@ -568,12 +568,12 @@ export default function ReportesPage() {
                             <td className="px-4 py-3 font-medium">{f.nombre}</td>
                             <td className="px-4 py-3 text-center font-semibold text-blue-600">{formatNumber(f.cantidad || 0)}</td>
                             <td className="px-4 py-3 text-right">{formatCurrency(Number(f.precioVenta || 0))}</td>
-                            <td className="px-4 py-3 text-right text-orange-600 font-semibold">{f.descuentoPorcentaje.toFixed(1)}%</td>
+                            <td className="px-4 py-3 text-right text-orange-600 font-semibold">{Number(f.descuentoPorcentaje || 0).toFixed(1)}%</td>
                             <td className="px-4 py-3 text-right font-semibold">{formatCurrency(Number(f.precioFinal || 0))}</td>
                             <td className="px-4 py-3 text-right font-semibold text-purple-600">{formatCurrency(Number(f.precioFinal * f.cantidad || 0))}</td>
                             <td className="px-4 py-3 text-right text-red-600">{formatCurrency(Number(f.costo || 0))}</td>
                             <td className="px-4 py-3 text-right text-green-600 font-semibold">{formatCurrency(Number(f.ganancia || 0))}</td>
-                            <td className="px-4 py-3 text-right font-semibold">{f.margenPorcentaje.toFixed(1)}%</td>
+                            <td className="px-4 py-3 text-right font-semibold">{Number(f.margenPorcentaje || 0).toFixed(1)}%</td>
                           </tr>
                         ));
                       })()
