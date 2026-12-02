@@ -1143,25 +1143,9 @@ function getPrisma(): PrismaClientType {
         }
 
         const categoriasCount = await tmpPrisma.categorias.count();
-        let categoriaId = undefined as number | undefined;
         if (categoriasCount === 0) {
           const cat = await tmpPrisma.categorias.create({ data: { nombre: 'General', descripcion: 'Categoría por defecto' } });
-          categoriaId = cat.id;
           console.log('🌱 Seed: categoria creada', cat.id);
-        } else {
-          const existCat = await tmpPrisma.categorias.findFirst();
-          categoriaId = existCat ? existCat.id : undefined;
-        }
-
-        const productosCount = await tmpPrisma.productos.count();
-        if (productosCount === 0) {
-          console.log('🌱 Seed: creando producto de ejemplo con presentacion');
-          const prod = await tmpPrisma.productos.create({ data: {
-            nombre: 'Producto de ejemplo', descripcion: 'Producto generado automáticamente', categoria_id: Number(categoriaId || 1), unidad_base: 'pieza', stock_actual: 100, stock_minimo: 0, precio_compra: 0, codigo_barras: null
-          }});
-          await tmpPrisma.presentaciones_producto.create({ data: {
-            producto_id: prod.id, nombre: 'Unidad', unidad: 'pieza', factor_a_base: 1, precio_unitario: 1, codigo_barras: null, activo: true, es_default: true
-          }});
         }
 
         const usuariosCount = await tmpPrisma.usuarios.count();

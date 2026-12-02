@@ -82,9 +82,9 @@ WHERE pr.unidad = 'kg'
 ORDER BY p.nombre;
 ```
 
-## 📋 Seed Data de Ejemplo
+## 📋 Ejemplo de presentación a granel
 
-El archivo `seed.ts` ya incluye ejemplos correctos:
+`seed.ts` no crea productos. Una presentación a granel correcta se ve así:
 
 ```typescript
 {
